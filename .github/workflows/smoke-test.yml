@@ -1,0 +1,50 @@
+name: GitMusic smoke test
+on:
+  push:
+    branches:
+      - test/gitmusic-smoke
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.22.3'
+      - name: Install backend
+        working-directory: backend
+        run: npm install --no-audit --no-fund
+      - name: Check backend syntax
+        working-directory: backend
+        run: |
+          node --check src/app.js
+          node --check src/store.js
+          node --check src/server.js
+      - name: Test backend
+        working-directory: backend
+        run: |
+          node src/server.js > /tmp/gitmusic-server.log 2>&1 &
+          trap 'cat /tmp/gitmusic-server.log; kill $! 2>/dev/null || true' EXIT
+          curl --fail --retry 10 --retry-connrefused --retry-delay 1 http://localhost:8000/api/health
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          const base = 'http://localhost:8000';
+          const health = await fetch(base + '/api/health', {headers: {Origin: 'http://localhost:4200'}});
+          assert.equal(health.status, 200);
+          assert.equal((await health.json()).status, 'ok');
+          assert.equal(health.headers.get('access-control-allow-origin'), 'http://localhost:4200');
+          assert.equal((await fetch(base + '/api/no-such-route')).status, 404);
+          assert.equal((await fetch(base + '/api/repositories')).status, 200);
+          assert.equal((await fetch(base + '/api/users/me')).status, 401);
+          assert.equal((await fetch(base + '/api/repositories/test/checkout', {method: 'POST'})).status, 401);
+          console.log('Health, CORS, 404, repository listing and authentication checks passed.');
+          JS
+      - name: Install frontend
+        working-directory: frontend
+        run: npm ci --no-audit --no-fund
+      - name: Build frontend
+        working-directory: frontend
+        run: npm run build
