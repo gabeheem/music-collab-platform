@@ -1,0 +1,954 @@
+<div
+  *ngIf="isLoginModalOpen"
+  class="login-modal-backdrop"
+  role="dialog"
+  aria-modal="true"
+  aria-labelledby="loginModalTitle"
+>
+  <div class="login-modal-card">
+    <div class="login-modal-header">
+      <div class="brand-logo" aria-hidden="true">♪</div>
+      <h2 id="loginModalTitle">Sign in to GitMusic</h2>
+      <p class="muted small">Enter your demo credentials to open the workspace.</p>
+    </div>
+
+    <div class="demo-creds-box">
+      <div class="tiny">
+        <strong>Demo Credentials</strong> — Username: <code class="mono">username</code> | Password:
+        <code class="mono">password</code>
+      </div>
+      <button type="button" class="secondary-btn btn-sm" (click)="fillDemoLogin()">
+        Use Demo
+      </button>
+    </div>
+
+    <div *ngIf="loginModalError" class="login-modal-error" role="alert">
+      {{ loginModalError }}
+    </div>
+
+    <form (ngSubmit)="submitStartupLogin()" class="stack-form">
+      <label class="field">
+        <span>Username</span>
+        <input
+          type="text"
+          class="input"
+          name="loginUsername"
+          [(ngModel)]="loginUsername"
+          placeholder="username"
+          autocomplete="username"
+        />
+      </label>
+
+      <label class="field">
+        <span>Password</span>
+        <input
+          type="password"
+          class="input"
+          name="loginPassword"
+          [(ngModel)]="loginPassword"
+          placeholder="password"
+          autocomplete="current-password"
+        />
+      </label>
+
+      <button type="submit" class="primary-btn full-width">Log In</button>
+    </form>
+  </div>
+</div>
+<div class="app-shell">
+  <header class="topbar">
+    <div class="brand-group">
+      <div class="brand-logo" aria-hidden="true">♪</div>
+      <div>
+        <div class="brand-title">GitMusic</div>
+        <div class="brand-subtitle">Music Version Control &amp; Track Discovery</div>
+      </div>
+    </div>
+
+    <nav class="nav-tabs" aria-label="Primary sections">
+      <button
+        type="button"
+        class="nav-btn"
+        [class.active]="activeTab === 'explore'"
+        (click)="setTab('explore')"
+      >
+        Explore
+      </button>
+      <button
+        type="button"
+        class="nav-btn"
+        [class.active]="activeTab === 'repositories'"
+        (click)="setTab('repositories')"
+      >
+        Repositories
+      </button>
+      <button
+        type="button"
+        class="nav-btn"
+        [class.active]="activeTab === 'profile'"
+        (click)="setTab('profile')"
+      >
+        Profile
+      </button>
+    </nav>
+
+    <div class="topbar-right">
+      <button
+        type="button"
+        class="api-pill"
+        [class.online]="backendStatus === 'online'"
+        [class.offline]="backendStatus === 'offline'"
+        (click)="checkBackendHealth()"
+        title="Click to re-check FastAPI /api/health"
+      >
+        <span class="status-dot"></span>
+        <span>{{ backendMessage }}</span>
+      </button>
+      <button type="button" class="ghost-btn" (click)="setTab('profile')">
+        &#64;{{ user.username }}
+      </button>
+    </div>
+  </header>
+
+  <div
+    *ngIf="banner"
+    class="banner"
+    [class.success]="banner.type === 'success'"
+    [class.error]="banner.type === 'error'"
+    [class.info]="banner.type === 'info'"
+    role="status"
+  >
+    <span>{{ banner.message }}</span>
+    <button type="button" class="banner-close" (click)="banner = null" aria-label="Dismiss notice">
+      ×
+    </button>
+  </div>
+
+  <!-- EXPLORE VIEW -->
+  <main *ngIf="activeTab === 'explore'" class="content-container">
+    <section class="hero-card">
+      <div>
+        <span class="eyebrow">Discovery Feed</span>
+        <h1>Published Mixes &amp; Versioned Stems</h1>
+        <p class="muted">
+          Listen to published track versions linked to exact repository commits, leave feedback, and
+          jump straight into session workspaces.
+        </p>
+      </div>
+      <div class="hero-actions">
+        <button type="button" class="primary-btn" (click)="setTab('repositories')">
+          Open Repository Studio
+        </button>
+      </div>
+    </section>
+
+    <section class="filter-bar">
+      <input
+        type="search"
+        class="input"
+        [(ngModel)]="searchQuery"
+        placeholder="Search tracks, artists, repositories, or musical key..."
+        aria-label="Search published tracks"
+      />
+      <div class="genre-pills">
+        <button
+          *ngFor="let genre of genres"
+          type="button"
+          class="pill-btn"
+          [class.active]="selectedGenre === genre"
+          (click)="selectedGenre = genre"
+        >
+          {{ genre }}
+        </button>
+      </div>
+    </section>
+
+    <section class="track-grid">
+      <article *ngFor="let track of filteredTracks" class="card track-card">
+        <div class="track-header">
+          <div>
+            <div class="badge-row">
+              <span class="badge accent">{{ track.genre }}</span>
+              <span class="badge">{{ track.bpm }} BPM</span>
+              <span class="badge">{{ track.musicalKey }}</span>
+              <span class="badge mono">commit {{ track.sourceCommitHash }}</span>
+            </div>
+            <h2 class="track-title">{{ track.title }}</h2>
+            <div class="muted small">
+              By <strong>&#64;{{ track.artist }}</strong> in <code>{{ track.repoName }}</code> ·
+              Published {{ track.publishedAt }}
+            </div>
+          </div>
+          <button
+            type="button"
+            class="play-btn"
+            [class.playing]="playingTrackId === track.id"
+            (click)="togglePlay(track)"
+          >
+            {{ playingTrackId === track.id ? 'Pause' : 'Play' }}
+          </button>
+        </div>
+
+        <p class="track-desc">{{ track.description }}</p>
+
+        <div class="player-bar">
+          <div class="player-meta">
+            <span class="mono small">{{ track.audioFileName }}</span>
+            <span class="mono small">
+              {{ playingTrackId === track.id ? formatTime(playProgressSec) : '0:00' }} /
+              {{ formatTime(track.durationSec) }}
+            </span>
+          </div>
+          <div class="progress-track">
+            <div
+              class="progress-fill"
+              [style.width.%]="
+                playingTrackId === track.id ? (playProgressSec / track.durationSec) * 100 : 12
+              "
+            ></div>
+          </div>
+        </div>
+
+        <div class="social-row">
+          <button
+            type="button"
+            class="action-chip"
+            [class.liked]="track.likedByMe"
+            (click)="toggleLike(track.id)"
+          >
+            {{ track.likedByMe ? '♥ Liked' : '♡ Like' }} ({{ track.likes }})
+          </button>
+          <span class="muted small">{{ track.comments.length }} comments</span>
+        </div>
+
+        <div class="comments-box">
+          <div *ngFor="let c of track.comments" class="comment-item">
+            <span class="comment-author">&#64;{{ c.author }}</span>
+            <span>{{ c.text }}</span>
+            <span class="muted tiny">{{ c.createdAt }}</span>
+          </div>
+          <div class="comment-form">
+            <input
+              type="text"
+              class="input input-sm"
+              [(ngModel)]="commentDrafts[track.id]"
+              placeholder="Add mix or arrangement feedback..."
+              (keyup.enter)="submitComment(track.id)"
+            />
+            <button type="button" class="secondary-btn btn-sm" (click)="submitComment(track.id)">
+              Post
+            </button>
+          </div>
+        </div>
+      </article>
+    </section>
+
+    <section class="card compact-card">
+      <div class="inline-between">
+        <span class="muted small">Track component mount check:</span>
+        <app-track />
+      </div>
+    </section>
+  </main>
+
+  <!-- REPOSITORIES VIEW -->
+  <main *ngIf="activeTab === 'repositories'" class="content-container">
+    <div class="repo-layout">
+      <aside class="repo-sidebar">
+        <div class="card">
+          <div class="section-head">
+            <h2>Repositories</h2>
+            <span class="badge">{{ repositories.length }}</span>
+          </div>
+          <div class="repo-list">
+            <button
+              *ngFor="let repo of repositories"
+              type="button"
+              class="repo-item"
+              [class.selected]="repo.id === selectedRepo.id"
+              (click)="onSelectRepository(repo.id)"
+            >
+              <div class="repo-item-top">
+                <strong>{{ repo.name }}</strong>
+                <span class="badge">{{ repo.visibility }}</span>
+              </div>
+              <div class="muted tiny">
+                {{ repo.bpm }} BPM · {{ repo.musicalKey }} · branch <code>{{ repo.activeBranch }}</code>
+              </div>
+            </button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>New Music Repository</h3>
+          <div class="stack-form">
+            <label class="field">
+              <span>Repository Name</span>
+              <input
+                type="text"
+                class="input"
+                [(ngModel)]="newRepoName"
+                placeholder="e.g., synth-demo-v1"
+              />
+            </label>
+            <label class="field">
+              <span>DAW / Project Type</span>
+              <input type="text" class="input" [(ngModel)]="newRepoDaw" />
+            </label>
+            <div class="two-col">
+              <label class="field">
+                <span>BPM</span>
+                <input type="number" class="input" [(ngModel)]="newRepoBpm" min="40" max="240" />
+              </label>
+              <label class="field">
+                <span>Key</span>
+                <input type="text" class="input" [(ngModel)]="newRepoKey" />
+              </label>
+            </div>
+            <label class="field">
+              <span>Visibility</span>
+              <select class="input" [(ngModel)]="newRepoVisibility">
+                <option value="public">public</option>
+                <option value="private">private</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Description</span>
+              <textarea
+                rows="2"
+                class="input"
+                [(ngModel)]="newRepoDescription"
+                placeholder="Arrangement notes, stems, or session goals..."
+              ></textarea>
+            </label>
+            <button type="button" class="primary-btn full-width" (click)="createRepository()">
+              Create Repository
+            </button>
+          </div>
+        </div>
+      </aside>
+
+      <section class="repo-main">
+        <div class="card repo-banner">
+          <div>
+            <div class="badge-row">
+              <span class="badge accent">{{ selectedRepo.visibility }}</span>
+              <span class="badge">{{ selectedRepo.dawFormat }}</span>
+              <span class="badge">{{ selectedRepo.bpm }} BPM · {{ selectedRepo.musicalKey }}</span>
+              <span class="badge mono">branch: {{ selectedRepo.activeBranch }}</span>
+            </div>
+            <h1>{{ selectedRepo.name }}</h1>
+            <p class="muted">{{ selectedRepo.description }}</p>
+          </div>
+          <div class="repo-stats">
+            <div class="stat-box">
+              <div class="stat-num">{{ selectedRepo.files.length }}</div>
+              <div class="muted tiny">Files</div>
+            </div>
+            <div class="stat-box">
+              <div class="stat-num">{{ selectedRepo.commits.length }}</div>
+              <div class="muted tiny">Commits</div>
+            </div>
+            <div class="stat-box">
+              <div class="stat-num">{{ selectedRepo.branches.length }}</div>
+              <div class="muted tiny">Branches</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="subtab-bar">
+          <button
+            type="button"
+            class="subtab-btn"
+            [class.active]="repoSubTab === 'files'"
+            (click)="setRepoSubTab('files')"
+          >
+            Files, Push &amp; Pull
+          </button>
+          <button
+            type="button"
+            class="subtab-btn"
+            [class.active]="repoSubTab === 'commits'"
+            (click)="setRepoSubTab('commits')"
+          >
+            Commits &amp; History
+          </button>
+          <button
+            type="button"
+            class="subtab-btn"
+            [class.active]="repoSubTab === 'compare-restore'"
+            (click)="setRepoSubTab('compare-restore')"
+          >
+            Compare &amp; Restore
+          </button>
+          <button
+            type="button"
+            class="subtab-btn"
+            [class.active]="repoSubTab === 'branches-merge'"
+            (click)="setRepoSubTab('branches-merge')"
+          >
+            Branches &amp; Merge
+          </button>
+          <button
+            type="button"
+            class="subtab-btn"
+            [class.active]="repoSubTab === 'plugins'"
+            (click)="setRepoSubTab('plugins')"
+          >
+            Plugins ({{ selectedRepo.plugins.length }})
+          </button>
+          <button
+            type="button"
+            class="subtab-btn"
+            [class.active]="repoSubTab === 'collaborators'"
+            (click)="setRepoSubTab('collaborators')"
+          >
+            Collaborators ({{ selectedRepo.collaborators.length }})
+          </button>
+          <button
+            type="button"
+            class="subtab-btn"
+            [class.active]="repoSubTab === 'publish'"
+            (click)="setRepoSubTab('publish')"
+          >
+            Publish Version
+          </button>
+        </div>
+
+        <!-- FILES, PUSH & PULL + COMMIT -->
+        <div *ngIf="repoSubTab === 'files'" class="stack-gap">
+          <div class="card">
+            <div class="section-head">
+              <div>
+                <h2>Push / Upload Project Files</h2>
+                <p class="muted small">
+                  Uploading changes is separate from creating a commit. Stage files and write a
+                  commit message when you want to record a snapshot.
+                </p>
+              </div>
+              <button type="button" class="secondary-btn" (click)="pullFileManifest()">
+                Pull All ({{ selectedRepo.files.length }})
+              </button>
+            </div>
+
+            <div class="upload-grid">
+              <label class="field">
+                <span>File Name</span>
+                <input
+                  type="text"
+                  class="input"
+                  [(ngModel)]="uploadFileName"
+                  placeholder="e.g., lead-vocal-comp.wav or beat.flp"
+                />
+              </label>
+              <label class="field">
+                <span>Type</span>
+                <select class="input" [(ngModel)]="uploadCategory">
+                  <option value="DAW Project">DAW Project</option>
+                  <option value="Stem">Stem</option>
+                  <option value="Sample">Sample</option>
+                  <option value="Render">Render</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Size (MB)</span>
+                <input
+                  type="number"
+                  step="0.1"
+                  class="input"
+                  [(ngModel)]="uploadSizeMb"
+                  min="0"
+                />
+              </label>
+              <div class="field align-end">
+                <button type="button" class="primary-btn full-width" (click)="pushFiles()">
+                  Push File
+                </button>
+              </div>
+            </div>
+
+            <label class="checkbox-row">
+              <input type="checkbox" [(ngModel)]="uploadStageNow" />
+              <span>Stage file automatically after push</span>
+            </label>
+          </div>
+
+          <div class="card">
+            <div class="section-head">
+              <h2>Repository Files ({{ selectedRepo.files.length }})</h2>
+              <span class="badge">{{ stagedFileCount }} staged</span>
+            </div>
+
+            <div *ngIf="selectedRepo.files.length === 0" class="muted small">
+              No files in this repository yet. Push a stem, DAW project, sample, or render above.
+            </div>
+
+            <div *ngIf="selectedRepo.files.length > 0" class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Staged</th>
+                    <th>File</th>
+                    <th>Type</th>
+                    <th>Version</th>
+                    <th>Size</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr *ngFor="let file of selectedRepo.files">
+                    <td>
+                      <input
+                        type="checkbox"
+                        [checked]="file.staged"
+                        (change)="toggleStage(file.id)"
+                      />
+                    </td>
+                    <td>
+                      <div><strong>{{ file.name }}</strong></div>
+                      <div class="muted tiny mono">{{ file.relativePath }}</div>
+                    </td>
+                    <td><span class="badge">{{ file.category }}</span></td>
+                    <td class="mono">v{{ file.version }}</td>
+                    <td class="mono">{{ file.sizeLabel }}</td>
+                    <td>
+                      <button
+                        type="button"
+                        class="ghost-btn btn-sm"
+                        (click)="pullFileManifest(file)"
+                      >
+                        Pull
+                      </button>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <div class="commit-bar">
+              <input
+                type="text"
+                class="input"
+                [(ngModel)]="commitMessage"
+                placeholder="Commit message (e.g., Add sidechain compression and vocal stem)..."
+                (keyup.enter)="commitStagedChanges()"
+              />
+              <button type="button" class="primary-btn" (click)="commitStagedChanges()">
+                Create Commit
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- COMMITS & HISTORY -->
+        <div *ngIf="repoSubTab === 'commits'" class="card">
+          <h2>Commit History</h2>
+          <p class="muted small">
+            Each commit records a saved project state snapshot on its branch.
+          </p>
+          <div class="timeline">
+            <div *ngFor="let commit of selectedRepo.commits.slice().reverse()" class="timeline-item">
+              <div class="timeline-top">
+                <div class="badge-row">
+                  <span class="badge accent mono">{{ commit.shortHash }}</span>
+                  <span class="badge mono">{{ commit.branchName }}</span>
+                </div>
+                <span class="muted tiny">{{ commit.createdAt }}</span>
+              </div>
+              <div class="commit-msg"><strong>{{ commit.message }}</strong></div>
+              <div class="muted small">
+                Author: <code>&#64;{{ commit.author }}</code> · Snapshot files:
+                {{ commit.fileSnapshot.length }}
+              </div>
+              <div class="snapshot-chips" *ngIf="commit.fileSnapshot.length > 0">
+                <span *ngFor="let snap of commit.fileSnapshot" class="chip mono">
+                  {{ snap.name }} (v{{ snap.version }})
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- COMPARE & RESTORE -->
+        <div *ngIf="repoSubTab === 'compare-restore'" class="stack-gap">
+          <div class="card">
+            <h2>Compare Two Commits</h2>
+            <p class="muted small">
+              Inspect added, removed, or modified files between two saved commit snapshots.
+            </p>
+            <div class="two-col">
+              <label class="field">
+                <span>Base Commit (From)</span>
+                <select class="input" [(ngModel)]="compareCommitAId">
+                  <option *ngFor="let c of selectedRepo.commits" [value]="c.id">
+                    {{ c.shortHash }} — {{ c.message }}
+                  </option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Target Commit (To)</span>
+                <select class="input" [(ngModel)]="compareCommitBId">
+                  <option *ngFor="let c of selectedRepo.commits" [value]="c.id">
+                    {{ c.shortHash }} — {{ c.message }}
+                  </option>
+                </select>
+              </label>
+            </div>
+
+            <div class="table-wrap top-gap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>File</th>
+                    <th>Change</th>
+                    <th>Details</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr *ngFor="let row of comparisonRows">
+                    <td class="mono">{{ row.name }}</td>
+                    <td>
+                      <span
+                        class="badge"
+                        [class.success-badge]="row.status === 'Added'"
+                        [class.danger-badge]="row.status === 'Removed'"
+                        [class.warn-badge]="row.status === 'Modified'"
+                      >
+                        {{ row.status }}
+                      </span>
+                    </td>
+                    <td class="mono small">{{ row.detail }}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card">
+            <h2>Restore Previous Commit State</h2>
+            <p class="muted small">
+              Restores repository files to a selected commit and records a new commit on the active
+              branch without erasing earlier history.
+            </p>
+            <div class="inline-row">
+              <select class="input" [(ngModel)]="restoreCommitId">
+                <option *ngFor="let c of selectedRepo.commits" [value]="c.id">
+                  {{ c.shortHash }} ({{ c.branchName }}) — {{ c.message }}
+                </option>
+              </select>
+              <button type="button" class="secondary-btn" (click)="restoreSelectedCommit()">
+                Restore as New Commit
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- BRANCHES & MERGE -->
+        <div *ngIf="repoSubTab === 'branches-merge'" class="stack-gap">
+          <div class="card">
+            <h2>Branches</h2>
+            <div class="inline-row bottom-gap">
+              <input
+                type="text"
+                class="input"
+                [(ngModel)]="newBranchName"
+                placeholder="New branch name (e.g., alt-chorus-mix)"
+              />
+              <button type="button" class="primary-btn" (click)="createNewBranch()">
+                Create &amp; Checkout
+              </button>
+            </div>
+
+            <div class="branch-list">
+              <div *ngFor="let branch of selectedRepo.branches" class="branch-card">
+                <div>
+                  <strong>{{ branch.name }}</strong>
+                  <span *ngIf="branch.name === selectedRepo.activeBranch" class="badge accent">
+                    active
+                  </span>
+                  <div class="muted tiny">
+                    Created by &#64;{{ branch.creator }} on {{ branch.createdAt }} (from
+                    <code>{{ branch.createdFrom }}</code>)
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  class="ghost-btn btn-sm"
+                  [disabled]="branch.name === selectedRepo.activeBranch"
+                  (click)="switchToBranch(branch.name)"
+                >
+                  {{ branch.name === selectedRepo.activeBranch ? 'Current' : 'Switch' }}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <h2>Merge Branches</h2>
+            <p class="muted small">
+              Merge file versions from a source branch into a destination branch and create a merge
+              commit.
+            </p>
+            <div class="upload-grid">
+              <label class="field">
+                <span>Source Branch</span>
+                <select class="input" [(ngModel)]="mergeSourceBranch">
+                  <option *ngFor="let b of selectedRepo.branches" [value]="b.name">
+                    {{ b.name }}
+                  </option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Destination Branch</span>
+                <select class="input" [(ngModel)]="mergeTargetBranch">
+                  <option *ngFor="let b of selectedRepo.branches" [value]="b.name">
+                    {{ b.name }}
+                  </option>
+                </select>
+              </label>
+              <div class="field align-end">
+                <button type="button" class="primary-btn full-width" (click)="executeMerge()">
+                  Confirm Merge
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- PLUGINS -->
+        <div *ngIf="repoSubTab === 'plugins'" class="card">
+          <h2>Session Plugins</h2>
+          <p class="muted small">
+            Track synths, EQs, compressors, and effects used in this repository so collaborators
+            know what plugins are expected.
+          </p>
+
+          <div class="plugin-grid">
+            <input
+              type="text"
+              class="input"
+              [(ngModel)]="pluginName"
+              placeholder="Plugin name (e.g., Serum)"
+            />
+            <input
+              type="text"
+              class="input"
+              [(ngModel)]="pluginVersion"
+              placeholder="Version (e.g., 1.363)"
+            />
+            <input
+              type="text"
+              class="input"
+              [(ngModel)]="pluginManufacturer"
+              placeholder="Manufacturer (e.g., Xfer)"
+            />
+            <select class="input" [(ngModel)]="pluginType">
+              <option value="Synth / Instrument">Synth / Instrument</option>
+              <option value="Compressor / Dynamics">Compressor / Dynamics</option>
+              <option value="EQ / Filter">EQ / Filter</option>
+              <option value="Reverb / Delay">Reverb / Delay</option>
+            </select>
+            <button type="button" class="primary-btn" (click)="addPluginEntry()">Add Plugin</button>
+          </div>
+
+          <div class="table-wrap top-gap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Plugin</th>
+                  <th>Version</th>
+                  <th>Manufacturer</th>
+                  <th>Category</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr *ngFor="let p of selectedRepo.plugins">
+                  <td><strong>{{ p.name }}</strong></td>
+                  <td class="mono">{{ p.version || '—' }}</td>
+                  <td>{{ p.manufacturer }}</td>
+                  <td><span class="badge">{{ p.pluginType }}</span></td>
+                  <td>
+                    <button
+                      type="button"
+                      class="ghost-btn btn-sm"
+                      (click)="deletePluginEntry(p.id)"
+                    >
+                      Remove
+                    </button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- COLLABORATORS -->
+        <div *ngIf="repoSubTab === 'collaborators'" class="card">
+          <h2>Collaborators &amp; Roles</h2>
+          <p class="muted small">
+            Manage who can edit files, commit changes, or view this repository.
+          </p>
+
+          <div class="inline-row bottom-gap">
+            <input
+              type="text"
+              class="input"
+              [(ngModel)]="collaboratorUsername"
+              placeholder="Collaborator username (e.g., engineer_sam)"
+            />
+            <select class="input select-narrow" [(ngModel)]="collaboratorRole">
+              <option value="Editor">Editor</option>
+              <option value="Viewer">Viewer</option>
+              <option value="Owner">Owner</option>
+            </select>
+            <button type="button" class="primary-btn" (click)="addCollaboratorEntry()">
+              Add Collaborator
+            </button>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>User</th>
+                  <th>Role</th>
+                  <th>Added</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr *ngFor="let col of selectedRepo.collaborators">
+                  <td class="mono">&#64;{{ col.username }}</td>
+                  <td><span class="badge accent">{{ col.role }}</span></td>
+                  <td class="muted small">{{ col.addedAt }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- PUBLISH VERSION -->
+        <div *ngIf="repoSubTab === 'publish'" class="card">
+          <h2>Publish Selected Version to Explore</h2>
+          <p class="muted small">
+            Choose a saved commit snapshot to publish as a track on the discovery feed.
+          </p>
+
+          <div class="stack-form">
+            <label class="field">
+              <span>Source Commit</span>
+              <select class="input" [(ngModel)]="publishCommitId">
+                <option *ngFor="let c of selectedRepo.commits" [value]="c.id">
+                  {{ c.shortHash }} ({{ c.branchName }}) — {{ c.message }}
+                </option>
+              </select>
+            </label>
+            <div class="two-col">
+              <label class="field">
+                <span>Track Title</span>
+                <input type="text" class="input" [(ngModel)]="publishTitle" />
+              </label>
+              <label class="field">
+                <span>Genre</span>
+                <input type="text" class="input" [(ngModel)]="publishGenre" />
+              </label>
+            </div>
+            <label class="field">
+              <span>Rendered Audio File</span>
+              <input type="text" class="input" [(ngModel)]="publishAudioFile" />
+            </label>
+            <label class="field">
+              <span>Track Notes / Description</span>
+              <textarea
+                rows="2"
+                class="input"
+                [(ngModel)]="publishDescription"
+                placeholder="Share mix notes, arrangement details, or collaboration credits..."
+              ></textarea>
+            </label>
+            <button type="button" class="primary-btn" (click)="publishSelectedVersion()">
+              Publish to Explore Feed
+            </button>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <!-- PROFILE & ACCOUNT VIEW -->
+  <main *ngIf="activeTab === 'profile'" class="content-container">
+    <div class="two-col">
+      <section class="card">
+        <div class="section-head">
+          <div>
+            <h2>Creator Profile</h2>
+            <p class="muted small">Joined {{ user.joinedDate }} · ID: <code>{{ user.id }}</code></p>
+          </div>
+          <span class="badge" [class.success-badge]="user.authenticated">
+            {{ user.authenticated ? 'Signed In' : 'Signed Out' }}
+          </span>
+        </div>
+
+        <div class="stack-form">
+          <label class="field">
+            <span>Username</span>
+            <input type="text" class="input" [(ngModel)]="profileUsername" />
+          </label>
+          <label class="field">
+            <span>Email</span>
+            <input type="email" class="input" [(ngModel)]="profileEmail" />
+          </label>
+          <label class="field">
+            <span>Profile Bio</span>
+            <textarea rows="3" class="input" [(ngModel)]="profileBio"></textarea>
+          </label>
+          <button type="button" class="primary-btn" (click)="saveProfile()">Save Profile</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>Session &amp; Backend Status</h2>
+        <p class="muted small">
+          Toggle local session state or re-check the Python FastAPI server at
+          <code>{{ apiBaseUrl }}/api/health</code>.
+        </p>
+
+        <div class="stack-form">
+          <label class="field">
+            <span>Account Email</span>
+            <input type="email" class="input" [(ngModel)]="loginEmail" />
+          </label>
+          <label class="field">
+            <span>Password</span>
+            <input
+              type="password"
+              class="input"
+              [(ngModel)]="loginPassword"
+              placeholder="Enter password (6+ chars)"
+            />
+          </label>
+          <div class="inline-row">
+            <button type="button" class="secondary-btn" (click)="toggleAuth()">
+              {{ user.authenticated ? 'Sign Out' : 'Sign In' }}
+            </button>
+            <button type="button" class="ghost-btn" (click)="checkBackendHealth()">
+              Test FastAPI Health
+            </button>
+          </div>
+
+          <hr class="divider" />
+
+          <div class="inline-between">
+            <div>
+              <div><strong>Local Demo Workspace</strong></div>
+              <div class="muted tiny">Reset sample repositories, commits, and tracks if needed.</div>
+            </div>
+            <button type="button" class="ghost-btn" (click)="resetWorkspace()">
+              Reset Demo Data
+            </button>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+</div>
