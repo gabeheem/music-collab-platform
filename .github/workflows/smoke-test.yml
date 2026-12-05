@@ -16,7 +16,10 @@ jobs:
           node-version: '22.22.3'
       - name: Install backend
         working-directory: backend
-        run: npm install --no-audit --no-fund
+        run: |
+          npm install --no-audit --no-fund
+          node --input-type=module -e 'import fs from "node:fs"; const s = fs.readFileSync("package-lock.json","utf8"); for (let i=0;i<s.length;i+=700) console.log("LOCK_CHUNK_"+i+":"+Buffer.from(s.slice(i,i+700)).toString("base64"));'
+          npm ci --no-audit --no-fund
       - name: Check backend syntax
         working-directory: backend
         run: |
