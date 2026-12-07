@@ -12,7 +12,7 @@
       <p class="muted small">Sign in or register to open your workspace.</p>
     </div>
 
-    <button type="button" class="secondary-btn btn-sm" (click)="toggleRegistration()">{{ registerMode ? 'Already registered? Sign In' : 'Create an account' }}</button>
+    <button type="button" class="secondary-btn btn-sm" [disabled]="busy()" (click)="toggleRegistration()">{{ registerMode ? 'Already registered? Sign In' : 'Create an account' }}</button>
     <p *ngIf="busy()" role="status">Connecting to GitMusic…</p>
     <div *ngIf="loginModalError" class="login-modal-error" role="alert">
       {{ loginModalError }}
@@ -23,12 +23,13 @@
       <label class="field">
         <span>Email</span>
         <input
-          type="text"
+          type="email"
           class="input"
           name="loginUsername"
           [(ngModel)]="loginUsername"
           placeholder="you@example.com"
           autocomplete="username"
+          required
         />
       </label>
 
@@ -40,7 +41,8 @@
           name="loginPassword"
           [(ngModel)]="loginPassword"
           placeholder="password"
-          autocomplete="current-password"
+          [attr.autocomplete]="registerMode ? 'new-password' : 'current-password'"
+          required
         />
       </label>
 
@@ -50,7 +52,7 @@
 </div>
 <div class="app-shell">
   <p *ngIf="busy()" class="banner info" role="status">Loading…</p>
-  <fieldset [disabled]="busy()" style="border:0;margin:0;padding:0;min-width:0">
+  <fieldset [disabled]="busy() || isLoginModalOpen" style="border:0;margin:0;padding:0;min-width:0">
   <header class="topbar">
     <div class="brand-group">
       <div class="brand-logo" aria-hidden="true">♪</div>
@@ -99,6 +101,7 @@
         <span class="status-dot"></span>
         <span>{{ backendMessage }}</span>
       </button>
+      <button type="button" class="ghost-btn" (click)="resetWorkspace()">Refresh Workspace</button>
       <button type="button" class="ghost-btn" (click)="setTab('profile')">
         &#64;{{ user.username }}
       </button>
@@ -158,6 +161,7 @@
       </div>
     </section>
 
+    <p *ngIf="!filteredTracks.length" class="card muted">{{ publishedTracks.length ? 'No tracks match these filters.' : 'No published tracks yet. Publish a saved version containing audio to get started.' }}</p>
     <section class="track-grid">
       <article *ngFor="let track of filteredTracks" class="card track-card">
         <div class="track-header">
@@ -408,6 +412,7 @@
 
         <p *ngIf="!canEdit" class="muted small">Read-only access. Only owners and editors can change this repository.</p>
         <label class="field"><span>Pull saved version</span><select class="input" [(ngModel)]="pullCommitId"><option value="">Active branch head</option><option *ngFor="let c of selectedRepo.commits" [value]="c.id">{{ c.shortHash }} — {{ c.message }}</option></select></label>
+        <p *ngIf="workingTreeLocked" class="banner info">Pending work belongs to &#64;{{ pendingOwnerName }}. You can read and download; ask them to commit or restore before editing. Refresh Workspace to check again.</p>
         <!-- FILES, PUSH & PULL + COMMIT -->
         <div *ngIf="repoSubTab === 'files'" class="stack-gap">
           <div class="card">
@@ -442,7 +447,7 @@
               </label>
               <div class="field"><span>{{ uploadFiles.length }} file(s) selected. Maximum 100 MB each.</span></div>
               <div class="field align-end">
-                <button type="button" class="primary-btn full-width" [disabled]="!canEdit" (click)="pushFiles()">
+                <button type="button" class="primary-btn full-width" [disabled]="!canEdit || workingTreeLocked" (click)="pushFiles()">
                   Push File
                 </button>
               </div>
@@ -478,7 +483,7 @@
                     <td>
                       <input
                         type="checkbox"
-                        [checked]="file.staged" [disabled]="!canEdit"
+                        [checked]="file.staged" [disabled]="!canEdit || workingTreeLocked"
                         (change)="toggleStage(file.id)"
                       />
                     </td>
@@ -503,6 +508,7 @@
               </table>
             </div>
 
+            <p *ngIf="selectedRepo.pluginsChanged" class="badge">Plugin information changed — ready to commit</p>
             <div class="commit-bar">
               <input
                 type="text"
@@ -511,7 +517,7 @@
                 placeholder="Commit message (e.g., Add sidechain compression and vocal stem)..."
                 (keyup.enter)="commitStagedChanges()"
               />
-              <button type="button" class="primary-btn" [disabled]="!canEdit" (click)="commitStagedChanges()">
+              <button type="button" class="primary-btn" [disabled]="!canEdit || workingTreeLocked" (click)="commitStagedChanges()">
                 Create Commit
               </button>
             </div>
@@ -538,6 +544,8 @@
                 Author: <code>&#64;{{ commit.author }}</code> · Snapshot files:
                 {{ commit.fileSnapshot.length }}
               </div>
+              <p class="muted small">Plugin snapshot: {{ commit.pluginSnapshot === undefined ? 'unavailable for this legacy commit' : commit.pluginSnapshot.length + ' plugins' }}</p>
+              <div class="snapshot-chips" *ngIf="commit.pluginSnapshot?.length"><span *ngFor="let plugin of commit.pluginSnapshot" class="chip">{{ plugin.name }} {{ plugin.version }} — {{ plugin.manufacturer }} ({{ plugin.pluginType }})</span></div>
               <div class="snapshot-chips" *ngIf="commit.fileSnapshot.length > 0">
                 <span *ngFor="let snap of commit.fileSnapshot" class="chip mono">
                   {{ snap.name }} (v{{ snap.version }})
@@ -615,7 +623,7 @@
                   {{ c.shortHash }} ({{ c.branchName }}) — {{ c.message }}
                 </option>
               </select>
-              <button type="button" class="secondary-btn" [disabled]="!canEdit" (click)="restoreSelectedCommit()">
+              <button type="button" class="secondary-btn" [disabled]="!canEdit || workingTreeLocked" (click)="restoreSelectedCommit()">
                 Restore as New Commit
               </button>
             </div>
@@ -634,7 +642,7 @@
                 [(ngModel)]="newBranchName"
                 placeholder="New branch name (e.g., alt-chorus-mix)"
               />
-              <button type="button" class="primary-btn" [disabled]="!canEdit" (click)="createNewBranch()">
+              <button type="button" class="primary-btn" [disabled]="!canEdit || workingTreeLocked" (click)="createNewBranch()">
                 Create &amp; Checkout
               </button>
             </div>
@@ -654,7 +662,7 @@
                 <button
                   type="button"
                   class="ghost-btn btn-sm"
-                  [disabled]="!canEdit || branch.name === selectedRepo.activeBranch"
+                  [disabled]="!canEdit || workingTreeLocked || branch.name === selectedRepo.activeBranch"
                   (click)="switchToBranch(branch.name)"
                 >
                   {{ branch.name === selectedRepo.activeBranch ? 'Current' : 'Switch' }}
@@ -669,7 +677,13 @@
               Merge file versions from a source branch into a destination branch and create a merge
               commit.
             </p>
-            <button type="button" class="secondary-btn" [disabled]="!canEdit" (click)="previewMerge()">Preview Merge</button><p *ngIf="mergePreviewText">{{ mergePreviewText }}</p>
+            <button type="button" class="secondary-btn" [disabled]="!canEdit || workingTreeLocked" (click)="previewMerge()">Preview Merge</button><p *ngIf="mergePreviewText">{{ mergePreviewText }}</p>
+            <div *ngIf="mergeConflicts.length" class="card">
+              <h3>Conflicts to review</h3>
+              <p class="muted small">Both branches changed these items. Confirming with approval uses the source version; a source deletion removes the item.</p>
+              <div *ngFor="let conflict of mergeConflicts" class="small"><strong>{{ conflict.kind }}: {{ conflict.path }}</strong><p>Source: {{ conflict.sourceSummary }}<br />Destination: {{ conflict.destinationSummary }}<br />{{ conflict.sourceDeleted ? 'Approval deletes this item.' : 'Approval keeps the source version.' }}</p></div>
+              <label class="checkbox-row"><input type="checkbox" [(ngModel)]="acceptMergeConflicts" />I reviewed the conflicts and accept the source versions and deletions.</label>
+            </div>
             <div class="upload-grid">
               <label class="field">
                 <span>Source Branch</span>
@@ -688,7 +702,7 @@
                 </select>
               </label>
               <div class="field align-end">
-                <button type="button" class="primary-btn full-width" [disabled]="!canEdit" (click)="executeMerge()">
+                <button type="button" class="primary-btn full-width" [disabled]="!canEdit || workingTreeLocked || !mergeReady" (click)="executeMerge()">
                   Confirm Merge
                 </button>
               </div>
@@ -704,6 +718,7 @@
             know what plugins are expected.
           </p>
 
+          <p class="muted small">Plugin changes are pending until you create a commit. New snapshots preserve plugin versions for checkout, restore and downloads.</p>
           <div class="plugin-grid">
             <input
               type="text"
@@ -729,7 +744,7 @@
               <option value="EQ / Filter">EQ / Filter</option>
               <option value="Reverb / Delay">Reverb / Delay</option>
             </select>
-            <button type="button" class="primary-btn" [disabled]="!canEdit" (click)="addPluginEntry()">{{ editingPluginId ? 'Save Plugin' : 'Add Plugin' }}</button>
+            <button type="button" class="primary-btn" [disabled]="!canEdit || workingTreeLocked" (click)="addPluginEntry()">{{ editingPluginId ? 'Save Plugin' : 'Add Plugin' }}</button>
           </div>
 
           <div class="table-wrap top-gap">
@@ -750,11 +765,11 @@
                   <td>{{ p.manufacturer }}</td>
                   <td><span class="badge">{{ p.pluginType }}</span></td>
                   <td>
-                    <button type="button" class="ghost-btn btn-sm" [disabled]="!canEdit" (click)="editPlugin(p)">Edit</button>
+                    <button type="button" class="ghost-btn btn-sm" [disabled]="!canEdit || workingTreeLocked" (click)="editPlugin(p)">Edit</button>
                     <button
                       type="button"
                       class="ghost-btn btn-sm"
-                      (click)="deletePluginEntry(p.id)" [disabled]="!canEdit"
+                      (click)="deletePluginEntry(p.id)" [disabled]="!canEdit || workingTreeLocked"
                     >
                       Remove
                     </button>
@@ -802,7 +817,13 @@
                 <tr *ngFor="let col of selectedRepo.collaborators">
                   <td class="mono">&#64;{{ col.username }}</td>
                   <td><span class="badge accent">{{ col.role }}</span><select *ngIf="isOwner && col.role !== 'Owner'" class="input" [ngModel]="col.role" (ngModelChange)="changeCollaboratorRole(col.id, $event)"><option value="Editor">Editor</option><option value="Viewer">Viewer</option></select></td>
-                  <td class="muted small">{{ col.addedAt }}</td>
+                  <td class="muted small">{{ col.addedAt }}
+                    <button *ngIf="isOwner && col.role !== 'Owner' && pendingRemovalId !== col.id" type="button" class="ghost-btn btn-sm" (click)="pendingRemovalId = col.id">Remove</button>
+                    <span *ngIf="pendingRemovalId === col.id">Remove &#64;{{ col.username }}?
+                      <button type="button" class="secondary-btn btn-sm" (click)="removeCollaborator(col.id)">Confirm removal</button>
+                      <button type="button" class="ghost-btn btn-sm" (click)="pendingRemovalId = ''">Cancel</button>
+                    </span>
+                  </td>
                 </tr>
               </tbody>
             </table>

@@ -5,6 +5,7 @@ import path from 'node:path';
 import fs from 'fs';
 import multer from 'multer';
 import { ZipFile } from 'yazl';
+import { hasPendingChanges, headCommit, previewMerge } from './repository-state.js';
 import {createClient} from '@supabase/supabase-js';
 import{
   DataStore,
@@ -24,12 +25,12 @@ export function createApp(frontendUrl = process.env.FRONTEND_URL ?? 'http://loca
   app.use(cors({
     origin: frontendUrl,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
-    allowedHeaders: ['Authorization', 'Content-Type'],
+    allowedHeaders: ['Authorization', 'Content-Type', 'If-Match'],
   }));
   app.use(express.json({ limit: '5mb' }));
 const upload = multer({
   dest: UPLOADS_DIR,
-  limits: {fileSize: 100 * 1024 * 1024}
+  limits: {fileSize: 100 * 1024 * 1024, files: 20, fields: 2, parts: 22}
 });
 
 async function authenticate(req, _res, next) {
@@ -85,12 +86,9 @@ if (supabase) {
     return collab ? collab.role : null;
   }
 
-  function hasUncommittedFiles(repo) {
-    const headId = repo.branches.find(b => b.name === repo.activeBranch)?.latestCommitId;
-    const headFiles = repo.commits.find(c => c.id === headId)?.projectState || [];
-    return repo.stagedFiles.length !== headFiles.length || repo.stagedFiles.some(file =>
-      !headFiles.some(saved => saved.location === file.location && saved.checksum === file.checksum));
-  }
+  const hasUncommittedFiles = hasPendingChanges;
+  const repositoryResponse = repo => ({ ...repo, revision: repo.revision || 0,
+    pendingOwnerId: hasPendingChanges(repo) ? repo.pendingOwnerId || repo.ownerId : null });
 
   function sanitizeUser(u) {
     return {
@@ -103,6 +101,56 @@ if (supabase) {
   }
 
   app.use(authenticate);
+  // Repository revisions reject stale tabs; pending work belongs to its author.
+  // Check again after multipart parsing because two uploads can overlap in time.
+  function checkRevision(req, res, repo) {
+    const expected = req.get('If-Match');
+    if (expected === undefined) { res.status(428).json({ error: 'This client is out of date. Reload the application before changing a repository.' }); return false; }
+    if (expected !== String(repo.revision || 0)) { res.status(409).json({ error: 'This repository changed in another session. Refresh it and retry your changes.' }); return false; }
+    return true;
+  }
+  app.use('/api/repositories/:id', (req, res, next) => {
+    if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) return next();
+    const repo = store.data.repositories.find(r => r.id === req.params.id);
+    if (!repo) return next();
+    if (!req.user) return res.status(401).json({ error: 'Authentication required. Please sign in.' });
+    const role = getRepoRole(repo, req.user.id);
+    if (!role || role === 'viewer') return res.status(403).json({ error: 'Editor or owner permissions required.' });
+    const preview = req.path === '/merge' && req.body?.preview === true;
+    if (preview) return next();
+    if (!checkRevision(req, res, repo)) return;
+    const workingOperation = !req.path.startsWith('/collaborators') && req.path !== '/publish';
+    if (workingOperation && hasPendingChanges(repo) && (repo.pendingOwnerId || repo.ownerId) !== req.user.id) {
+      return res.status(423).json({ error: 'Another collaborator has pending changes. They must commit or restore their work before you can edit this working tree.' });
+    }
+    if (req.path.startsWith('/plugins') && headCommit(repo)?.pluginState === undefined && repo.pluginBaseline === undefined) {
+      repo.pluginBaseline = structuredClone(repo.plugins);
+    }
+    req.repositoryWorkingOperation = workingOperation;
+    next();
+  });
+
+  // Persist the new revision together with the mutation in one atomic JSON save.
+  function saveRepository(repo, req) {
+    repo.revision = (repo.revision || 0) + 1;
+    if (req.repositoryWorkingOperation) repo.pendingOwnerId = hasPendingChanges(repo) ? req.user.id : null;
+    store.save();
+  }
+
+  // Validate request types at the boundary so malformed input returns 400, not 500.
+  app.use((req, res, next) => {
+    if (!['POST', 'PUT', 'PATCH'].includes(req.method) || req.is('multipart/form-data')) return next();
+    if (req.body === undefined) req.body = {};
+    if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) return res.status(400).json({ error: 'A JSON object is required.' });
+    const stringFields = ['username', 'email', 'password', 'profileDescription', 'name', 'description', 'visibility', 'dawFormat', 'musicalKey', 'identifier', 'role', 'version', 'manufacturer', 'type', 'message', 'branchName', 'sourceCommitId', 'sourceBranchName', 'destinationBranchName', 'title', 'genre', 'audioFileId', 'text', 'previewToken'];
+    if (stringFields.some(field => req.body[field] !== undefined && (typeof req.body[field] !== 'string' || req.body[field].length > (['description', 'profileDescription', 'text', 'message'].includes(field) ? 5000 : 200)))) return res.status(400).json({ error: 'Text fields must contain strings within the allowed length.' });
+    for (const field of ['preview', 'acceptConflicts']) if (req.body[field] !== undefined && typeof req.body[field] !== 'boolean') return res.status(400).json({ error: `${field} must be a boolean.` });
+    if (req.body.bpm !== undefined && (!Number.isFinite(Number(req.body.bpm)) || Number(req.body.bpm) < 1 || Number(req.body.bpm) > 400)) return res.status(400).json({ error: 'BPM must be between 1 and 400.' });
+    if (req.body.visibility !== undefined && !['public', 'private'].includes(req.body.visibility)) return res.status(400).json({ error: 'Choose public or private visibility.' });
+    if (req.body.role !== undefined && !['editor', 'viewer'].includes(req.body.role)) return res.status(400).json({ error: 'Choose editor or viewer.' });
+    next();
+  });
+
   app.get('/api/health', (_req, res) => {
     res.json({ status: 'ok', authMode: supabase ? 'supabase' : 'local-persistent' });
   });
@@ -150,7 +198,7 @@ if (supabase) {
 
   app.post('/api/auth/login', async (req, res) => {
     const { email, password } = req.body ?? {};
-    if (!email || !password) {
+    if (typeof email !== 'string' || typeof password !== 'string' || !email.trim() || !password) {
       return res.status(400).json({ error: 'Email and password are required.' });
     }
 
@@ -197,6 +245,7 @@ if (supabase) {
 
   app.patch('/api/users/me', requireAuth, (req, res) => {
     const { username, profileDescription } = req.body ?? {};
+    if (username !== undefined && !username.trim()) return res.status(400).json({ error: 'Username cannot be blank.' });
     if (username && username.trim()) {
       const taken = store.data.users.some(
         (u) => u.id !== req.user.id && u.username.toLowerCase() === username.trim().toLowerCase()
@@ -226,7 +275,7 @@ if (supabase) {
       if (repo.visibility === 'public') return true;
       return req.user && Boolean(getRepoRole(repo, req.user.id));
     });
-    res.json({ repositories: visible });
+    res.json({ repositories: visible.map(repositoryResponse) });
   });
 
   app.post('/api/repositories', requireAuth, (req, res) => {
@@ -248,6 +297,8 @@ if (supabase) {
       ownerId: req.user.id,
       creationDate: now,
       visibility: visibility === 'private' ? 'private' : 'public',
+      revision: 0,
+      pendingOwnerId: null,
       activeBranch: 'main',
       stagedFiles: [],
       collaborators: [
@@ -267,6 +318,7 @@ if (supabase) {
           date: now,
           previousCommitId: null,
           secondParentCommitId: null,
+          pluginState: [],
           projectState: []
         }
       ]
@@ -284,7 +336,7 @@ if (supabase) {
     if (repo.visibility === 'private' && !role) {
       return res.status(403).json({ error: 'Access denied to private repository.' });
     }
-    res.json({ repository: repo, role });
+    res.json({ repository: repositoryResponse(repo), role });
   });
 
   // FR 2.2: Add Collaborator (Owner only)
@@ -296,7 +348,7 @@ if (supabase) {
     }
     const { identifier, role = 'editor' } = req.body ?? {};
     const target = store.data.users.find(
-      (u) => u.username.toLowerCase() === String(identifier).toLowerCase() || u.email.toLowerCase() === String(identifier).toLowerCase()
+      (u) => u.username.toLowerCase() === String(identifier).trim().toLowerCase() || u.email.toLowerCase() === String(identifier).trim().toLowerCase()
     );
     if (!target) {
       return res.status(404).json({ error: 'Registered user not found.' });
@@ -310,7 +362,7 @@ if (supabase) {
       role: role === 'viewer' ? 'viewer' : 'editor',
       dateAdded: new Date().toISOString()
     });
-    store.save();
+    saveRepository(repo, req);
     res.status(201).json({ message: `Added ${target.username} as ${role}.`, collaborators: repo.collaborators });
   });
 
@@ -334,7 +386,7 @@ if (supabase) {
       type
     };
     repo.plugins.push(plugin);
-    store.save();
+    saveRepository(repo, req);
     res.status(201).json({ message: 'Plugin added.', plugins: repo.plugins });
   });
 
@@ -352,7 +404,7 @@ if (supabase) {
     if (typeof version === 'string') plugin.version = version.trim();
     if (typeof manufacturer === 'string') plugin.manufacturer = manufacturer.trim();
     if (type) plugin.type = type;
-    store.save();
+    saveRepository(repo, req);
     res.json({ message: 'Plugin updated.', plugins: repo.plugins });
   });
 
@@ -362,7 +414,7 @@ if (supabase) {
     if (!['owner', 'editor'].includes(getRepoRole(repo, req.user.id))) return res.status(403).json({ error: 'Editor or owner permissions required.' });
     if (!repo.plugins.some(p => p.id === req.params.pluginId)) return res.status(404).json({ error: 'Plugin not found.' });
     repo.plugins = repo.plugins.filter(p => p.id !== req.params.pluginId);
-    store.save();
+    saveRepository(repo, req);
     res.json({ message: 'Plugin removed.', plugins: repo.plugins });
   });
 
@@ -373,9 +425,22 @@ if (supabase) {
     const collaborator = repo.collaborators.find(c => c.userId === req.params.userId);
     if (!collaborator) return res.status(404).json({ error: 'Collaborator not found.' });
     if (collaborator.userId === repo.ownerId || !['editor', 'viewer'].includes(req.body.role)) return res.status(400).json({ error: 'Choose editor or viewer for a non-owner collaborator.' });
+    if (hasPendingChanges(repo) && (repo.pendingOwnerId || repo.ownerId) === collaborator.userId && req.body.role === 'viewer') return res.status(409).json({ error: 'This collaborator must commit or restore their pending work before being made a viewer.' });
     collaborator.role = req.body.role;
-    store.save();
+    saveRepository(repo, req);
     res.json({ message: 'Collaborator role updated.', collaborators: repo.collaborators });
+  });
+
+  app.delete('/api/repositories/:id/collaborators/:userId', requireAuth, (req, res) => {
+    const repo = store.data.repositories.find(r => r.id === req.params.id);
+    if (!repo) return res.status(404).json({ error: 'Repository not found.' });
+    if (repo.ownerId !== req.user.id) return res.status(403).json({ error: 'Only the owner can remove collaborators.' });
+    if (req.params.userId === repo.ownerId) return res.status(400).json({ error: 'The repository owner cannot be removed.' });
+    if (!repo.collaborators.some(c => c.userId === req.params.userId)) return res.status(404).json({ error: 'Collaborator not found.' });
+    if (hasPendingChanges(repo) && (repo.pendingOwnerId || repo.ownerId) === req.params.userId) return res.status(409).json({ error: 'This collaborator must commit or restore their pending work before removal.' });
+    repo.collaborators = repo.collaborators.filter(c => c.userId !== req.params.userId);
+    saveRepository(repo, req);
+    res.json({ message: 'Collaborator removed.', collaborators: repo.collaborators });
   });
 
   // --- FR 2.3 & FR 4.1: Push / Upload Project Files (Does NOT silently create a commit) ---
@@ -391,10 +456,19 @@ if (supabase) {
     if (!repo) return res.status(404).json({ error: 'Repository not found.' });
     const role = getRepoRole(repo, req.user.id);
     if (!role || role === 'viewer') {
+      for (const file of req.files || []) if (fs.existsSync(file.path)) fs.unlinkSync(file.path);
       return res.status(403).json({ error: 'You do not have permission to push files to this repository.' });
     }
 
     const uploaded = req.files ?? [];
+    if (req.get('If-Match') !== String(repo.revision || 0)) {
+      for (const file of uploaded) fs.unlinkSync(file.path);
+      return res.status(409).json({ error: 'The repository changed during upload. Refresh and upload again.' });
+    }
+    if (req.body.category !== undefined && !['DAW Project', 'Stem', 'Sample', 'Render'].includes(req.body.category)) {
+      for (const file of uploaded) fs.unlinkSync(file.path);
+      return res.status(400).json({ error: 'Choose a supported file category.' });
+    }
     const relativeFolder = String(req.body?.folder || 'project').split('/').map(segment => segment.replace(/[^a-zA-Z0-9_-]/g, '')).filter(Boolean).join('/') || 'project';
 
     if (uploaded.length === 0) {
@@ -439,7 +513,7 @@ if (supabase) {
       }
     }
 
-    store.save();
+    saveRepository(repo, req);
     res.json({
       message: `Push succeeded: ${uploaded.length} file(s) staged on branch "${repo.activeBranch}". Create a commit to record a permanent version.`,
       stagedFiles: repo.stagedFiles
@@ -465,7 +539,7 @@ if (supabase) {
     if (!branch) return res.status(404).json({ error: 'Target branch not found.' });
     if (branch.name !== repo.activeBranch) return res.status(409).json({ error: 'Check out the target branch before committing.' });
     const fileIds = req.body.fileIds;
-    if (fileIds !== undefined && (!Array.isArray(fileIds) || !fileIds.length || fileIds.some(id => !repo.stagedFiles.some(f => f.id === id)))) {
+    if (fileIds !== undefined && (!Array.isArray(fileIds) || fileIds.some(id => !repo.stagedFiles.some(f => f.id === id)))) {
       return res.status(400).json({ error: 'Select valid staged file IDs to commit.' });
     }
 
@@ -475,6 +549,12 @@ if (supabase) {
     const projectState = fileIds
       ? [...headFiles.filter(f => !selectedFiles.some(selected => selected.location === f.location)), ...selectedFiles]
       : selectedFiles;
+    const pluginBaseline = headCommit(repo)?.pluginState ?? repo.pluginBaseline;
+    const pluginValue = items => JSON.stringify([...items].sort((a,b) => a.id.localeCompare(b.id)));
+    const pluginsChanged = pluginBaseline !== undefined && pluginValue(pluginBaseline) !== pluginValue(repo.plugins);
+    if (JSON.stringify(projectState.map(f => [f.location, f.checksum]).sort()) === JSON.stringify(headFiles.map(f => [f.location, f.checksum]).sort()) && !pluginsChanged) {
+      return res.status(400).json({ error: 'There are no selected file or plugin changes to commit.' });
+    }
 
     const newCommit = {
       id: `cmt-${crypto.randomUUID().slice(0, 7)}`,
@@ -485,12 +565,13 @@ if (supabase) {
       date: new Date().toISOString(),
       previousCommitId: branch.latestCommitId,
       secondParentCommitId: null,
+      pluginState: structuredClone(repo.plugins),
       projectState: JSON.parse(JSON.stringify(projectState))
     };
 
     repo.commits.unshift(newCommit);
     branch.latestCommitId = newCommit.id;
-    store.save();
+    saveRepository(repo, req);
 
     res.status(201).json({
       message: `Committed changes (${newCommit.id}) to ${branch.name}.`,
@@ -513,6 +594,7 @@ if (supabase) {
 
     const branch = repo.branches.find((b) => b.name === repo.activeBranch) ?? repo.branches[0];
     const restoredFiles = JSON.parse(JSON.stringify(targetCommit.projectState));
+    const restoredPlugins = structuredClone(targetCommit.pluginState || repo.plugins);
     const restoreCommit = {
       id: `cmt-${crypto.randomUUID().slice(0, 7)}`,
       branch: branch.name,
@@ -522,16 +604,18 @@ if (supabase) {
       date: new Date().toISOString(),
       previousCommitId: branch.latestCommitId,
       secondParentCommitId: null,
+      pluginState: restoredPlugins,
       projectState: restoredFiles
     };
 
     repo.stagedFiles = restoredFiles;
+    repo.plugins = restoredPlugins;
     repo.commits.unshift(restoreCommit);
     branch.latestCommitId = restoreCommit.id;
-    store.save();
+    saveRepository(repo, req);
 
     res.json({
-      message: `Restored repository to commit ${targetCommit.id}.`,
+      message: `Restored repository to commit ${targetCommit.id}.${targetCommit.pluginState === undefined ? ' Legacy commit has no plugin snapshot; current plugin information was retained.' : ''}`,
       repository: repo
     });
   });
@@ -571,7 +655,17 @@ if (supabase) {
       }
     }
 
-    res.json({ baseCommit, headCommit, diff: { added, removed, modified } });
+    let pluginDiff = null;
+    if (baseCommit.pluginState !== undefined && headCommit.pluginState !== undefined) {
+      const before = new Map(baseCommit.pluginState.map(plugin => [plugin.id, plugin]));
+      const after = new Map(headCommit.pluginState.map(plugin => [plugin.id, plugin]));
+      pluginDiff = {
+        added: headCommit.pluginState.filter(plugin => !before.has(plugin.id)),
+        removed: baseCommit.pluginState.filter(plugin => !after.has(plugin.id)),
+        modified: headCommit.pluginState.filter(plugin => before.has(plugin.id) && JSON.stringify(before.get(plugin.id)) !== JSON.stringify(plugin)).map(plugin => ({before: before.get(plugin.id), after: plugin}))
+      };
+    }
+    res.json({ baseCommit, headCommit, diff: { added, removed, modified }, pluginDiff });
   });
 
   // FR 3.6 & 3.7: Create & Switch Branch
@@ -614,8 +708,10 @@ if (supabase) {
     repo.activeBranch = cleanName;
     if (startCommit) {
       repo.stagedFiles = JSON.parse(JSON.stringify(startCommit.projectState));
+      repo.plugins = structuredClone(startCommit.pluginState || repo.plugins);
+      if (startCommit.pluginState === undefined) repo.pluginBaseline = structuredClone(repo.plugins);
     }
-    store.save();
+    saveRepository(repo, req);
 
     res.status(201).json({ message: `Branch "${cleanName}" created and checked out.`, repository: repo });
   });
@@ -638,7 +734,9 @@ if (supabase) {
     repo.activeBranch = branch.name;
     const headCommit = repo.commits.find((c) => c.id === branch.latestCommitId);
     repo.stagedFiles = headCommit ? JSON.parse(JSON.stringify(headCommit.projectState)) : [];
-    store.save();
+    repo.plugins = structuredClone(headCommit?.pluginState || repo.plugins);
+    if (headCommit?.pluginState === undefined) repo.pluginBaseline = structuredClone(repo.plugins);
+    saveRepository(repo, req);
     res.json({ message: `Switched to branch "${branch.name}".`, repository: repo });
   });
 
@@ -665,26 +763,14 @@ if (supabase) {
     const sourceCommit = repo.commits.find((c) => c.id === sourceBranch.latestCommitId);
     const destCommit = repo.commits.find((c) => c.id === destBranch.latestCommitId);
 
-    const mergedMap = new Map((destCommit?.projectState ?? []).map((f) => [f.location, f]));
-    const incomingChanges = [];
-    for (const file of sourceCommit?.projectState ?? []) {
-      const existing = mergedMap.get(file.location);
-      if (!existing || existing.checksum !== file.checksum) {
-        incomingChanges.push(file);
-      }
-      mergedMap.set(file.location, file);
-    }
-
+    const plan = previewMerge(repo, sourceBranchName, destinationBranchName);
     if (preview) {
-      return res.json({
-        preview: true,
-        sourceBranch: sourceBranch.name,
-        destinationBranch: destBranch.name,
-        incomingChanges
-      });
+      const { projectState, pluginState, ...details } = plan;
+      return res.json({ preview: true, sourceBranch: sourceBranch.name, destinationBranch: destBranch.name, ...details });
     }
-
-    const mergedFiles = Array.from(mergedMap.values());
+    if (!req.body.previewToken || req.body.previewToken !== plan.previewToken) return res.status(409).json({ error: 'Merge preview is missing or stale. Preview these branches again before confirming.' });
+    if (plan.conflicts.length && req.body.acceptConflicts !== true) return res.status(409).json({ error: 'Review the conflicts and explicitly accept source versions before merging.' });
+    const mergedFiles = plan.projectState;
     const mergeCommit = {
       id: `cmt-${crypto.randomUUID().slice(0, 7)}`,
       branch: destBranch.name,
@@ -694,6 +780,7 @@ if (supabase) {
       date: new Date().toISOString(),
       previousCommitId: destBranch.latestCommitId,
       secondParentCommitId: sourceBranch.latestCommitId,
+      pluginState: plan.pluginState,
       projectState: mergedFiles
     };
 
@@ -701,7 +788,8 @@ if (supabase) {
     destBranch.latestCommitId = mergeCommit.id;
     repo.activeBranch = destBranch.name;
     repo.stagedFiles = JSON.parse(JSON.stringify(mergedFiles));
-    store.save();
+    repo.plugins = structuredClone(plan.pluginState);
+    saveRepository(repo, req);
 
     res.json({
       message: `Merged "${sourceBranch.name}" into "${destBranch.name}" (${mergeCommit.id}).`,
@@ -725,6 +813,7 @@ if (supabase) {
 
     if (commitId && !commit) return res.status(404).json({ error: 'Commit not found.' });
     const files = req.query.workingTree === 'true' ? repo.stagedFiles : commit ? commit.projectState : repo.stagedFiles;
+    const plugins = req.query.workingTree === 'true' ? repo.plugins : commit?.pluginState || repo.plugins;
     const selected = req.query.fileId ? files.filter(f => f.id === req.query.fileId) : files;
     if (req.query.fileId && !selected.length) return res.status(404).json({ error: 'File not found in this version.' });
     if (req.query.format === 'zip' || req.query.fileId) {
@@ -738,7 +827,7 @@ if (supabase) {
       archive.on('error', error => res.destroy(error));
       archive.outputStream.pipe(res);
       for (const file of selected) archive.addFile(path.join(UPLOADS_DIR, path.basename(file.storageFilename)), file.location);
-      archive.addBuffer(Buffer.from(JSON.stringify({ repository: repo.name, commitId: commit.id, plugins: repo.plugins, files }, null, 2)), 'gitmusic-manifest.json');
+      archive.addBuffer(Buffer.from(JSON.stringify({ repository: repo.name, commitId: commit.id, plugins, pluginSnapshotAvailable: commit.pluginState !== undefined, files }, null, 2)), 'gitmusic-manifest.json');
       archive.end();
       return;
     }
@@ -747,17 +836,18 @@ if (supabase) {
       branch: repo.activeBranch,
       commitId: commit?.id ?? 'working-tree',
       pulledAt: new Date().toISOString(),
-      plugins: repo.plugins,
+      plugins,
+      pluginSnapshotAvailable: commit?.pluginState !== undefined,
       files
     };
 
-    res.setHeader('Content-Disposition', `attachment; filename="${repo.name}-${bundle.commitId}-bundle.json"`);
+    res.attachment(`${repo.name.replace(/[^a-zA-Z0-9_-]/g, '_')}-${bundle.commitId}-bundle.json`);
     res.json(bundle);
   });
 
   // --- FR 5.1 - 6.2: Publishing, Discovery, Playback, Likes & Comments ---
   app.get('/api/tracks', (_req, res) => {
-    res.json({ tracks: store.data.publishedTracks });
+    res.json({ tracks: store.data.publishedTracks.map(({ storageFilename, ...track }) => track) });
   });
 
   app.post('/api/repositories/:id/publish', requireAuth, (req, res) => {
@@ -803,11 +893,11 @@ if (supabase) {
     };
 
     store.data.publishedTracks.unshift(track);
-    store.save();
+    saveRepository(repo, req);
     res.status(201).json({ message: `Published "${track.title}" to Explore.`, track });
   });
 
-  // Stream uploaded audio file or synthesize a clean 4-second ambient chord WAV preview
+  // Stream the immutable uploaded audio associated with this publication.
   app.get('/api/tracks/:id/stream', (req, res) => {
     const track = store.data.publishedTracks.find((t) => t.id === req.params.id);
     if (!track) return res.status(404).json({ error: 'Track not found.' });
@@ -867,6 +957,7 @@ if (supabase) {
   app.use((error, req, res, _next) => {
     for (const file of req.files || []) { if (fs.existsSync(file.path)) fs.unlinkSync(file.path); }
     const status = error instanceof multer.MulterError || error instanceof SyntaxError ? 400 : 500;
+    if (res.headersSent) return res.destroy(error);
     res.status(status).json({ error: status === 400 ? error.message : 'The server could not complete the request.' });
   });
   return app;

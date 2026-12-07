@@ -1,8 +1,13 @@
 import { TestBed } from '@angular/core/testing';
-import { vi, afterEach } from 'vitest';
-import { GitMusicApi } from './gitmusic.api';
+import { vi, afterEach, beforeEach } from 'vitest';
+import { API_BASE_URL, GitMusicApi } from './gitmusic.api';
 
 describe('GitMusic API transport', () => {
+  beforeEach(() =>
+    TestBed.configureTestingModule({
+      providers: [{ provide: API_BASE_URL, useValue: 'http://localhost:8000' }],
+    }),
+  );
   afterEach(() => {
     vi.unstubAllGlobals();
     localStorage.clear();
@@ -55,5 +60,22 @@ describe('GitMusic API transport', () => {
     ).toBe('real download');
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('offline')));
     await expect(api.request('/repositories')).rejects.toThrow('Cannot reach the API');
+  });
+
+  it('supports same-origin deployment and sends revision preconditions', async () => {
+    TestBed.overrideProvider(API_BASE_URL, { useValue: '' });
+    const fetch = vi.fn().mockResolvedValue(new Response('{}'));
+    vi.stubGlobal('fetch', fetch);
+    await TestBed.inject(GitMusicApi).request(
+      '/repositories/id/checkout',
+      'POST',
+      { branchName: 'main' },
+      false,
+      7,
+    );
+    expect(fetch).toHaveBeenCalledWith(
+      '/api/repositories/id/checkout',
+      expect.objectContaining({ headers: expect.objectContaining({ 'If-Match': '7' }) }),
+    );
   });
 });

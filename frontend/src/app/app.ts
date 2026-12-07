@@ -23,6 +23,10 @@ export class App implements OnInit, OnDestroy {
   readonly store = inject(GitMusicStore);
   private readonly platformId = inject(PLATFORM_ID);
   readonly busy = signal(false);
+  private readonly onSessionStorage = (event: StorageEvent) => {
+    if (event.key === 'gitmusic_token' && event.newValue !== this.store.api.token)
+      window.location.reload();
+  };
   registerMode = false;
   registerUsername = '';
   uploadFiles: File[] = [];
@@ -31,28 +35,80 @@ export class App implements OnInit, OnDestroy {
   pullCommitId = '';
   mergePreviewText = '';
   private mergePreviewKey = '';
+  mergeConflicts: Array<{
+    kind: string;
+    path: string;
+    sourceDeleted: boolean;
+    destinationDeleted: boolean;
+    sourceSummary: string;
+    destinationSummary: string;
+  }> = [];
+  acceptMergeConflicts = false;
+  private mergePreviewToken = '';
+  private previewRevision = -1;
+  get mergeReady(): boolean {
+    return (
+      !!this.mergePreviewToken &&
+      this.previewRevision === this.selectedRepo.revision &&
+      this.mergePreviewKey ===
+        [this.selectedRepo.id, this.mergeSourceBranch, this.mergeTargetBranch].join('|') &&
+      (!this.mergeConflicts.length || this.acceptMergeConflicts)
+    );
+  }
+  pendingRemovalId = '';
+  get workingTreeLocked(): boolean {
+    return !!this.selectedRepo.pendingOwnerId && this.selectedRepo.pendingOwnerId !== this.user.id;
+  }
+  get pendingOwnerName(): string {
+    return this.selectedRepo.collaborators.find(user => user.id === this.selectedRepo.pendingOwnerId)?.username || 'another collaborator';
+  }
   comparisonRows: Array<{ name: string; status: string; detail: string }> = [];
 
   async perform(action: () => Promise<FeedbackBanner | void>): Promise<void> {
     if (this.busy()) return;
+    const previousRepoId = this.selectedRepo.id;
     this.busy.set(true);
     try {
       const result = await action();
       this.syncRepoSelections(this.store.getSelectedRepository());
       if (result) this.banner = result;
+      if (this.previewRevision !== this.selectedRepo.revision) this.mergePreviewToken = '';
     } catch (error) {
       this.banner = {
         type: 'error',
         message: error instanceof Error ? error.message : 'Request failed.',
       };
       this.loginModalError = this.banner.message;
-      if (!this.store.api.token && this.user.authenticated)
-        await this.store.initialize().catch(() => {});
+      if (!this.store.api.token && this.user.authenticated) this.store.clearSession();
+      if (!this.user.authenticated) this.syncProfileForm();
     } finally {
+      if (previousRepoId !== this.selectedRepo.id) {
+        this.commitMessage = '';
+        this.uploadFiles = [];
+        if (this.fileInput) this.fileInput.value = '';
+        this.editingPluginId = '';
+        this.pluginName = '';
+        this.pluginVersion = '';
+        this.pluginManufacturer = '';
+        this.newBranchName = '';
+        this.branchSourceCommitId = '';
+        this.pullCommitId = '';
+        this.pendingRemovalId = '';
+        this.mergePreviewToken = '';
+        this.mergePreviewText = '';
+        this.mergeConflicts = [];
+        this.acceptMergeConflicts = false;
+        this.comparisonRows = [];
+        this.publishTitle = '';
+        this.publishAudioFile = '';
+        this.syncRepoSelections(this.selectedRepo);
+      }
       this.busy.set(false);
     }
   }
+  private fileInput: HTMLInputElement | null = null;
   onFilesSelected(event: Event): void {
+    this.fileInput = event.target as HTMLInputElement;
     this.uploadFiles = Array.from((event.target as HTMLInputElement).files || []);
   }
   get canEdit(): boolean {
@@ -96,19 +152,25 @@ export class App implements OnInit, OnDestroy {
         this.mergeSourceBranch,
         this.mergeTargetBranch,
       ].join('|');
+      this.mergeConflicts = data.conflicts;
+      this.acceptMergeConflicts = false;
+      this.mergePreviewToken = data.previewToken;
+      this.previewRevision = this.selectedRepo.revision;
       this.mergePreviewText = data.incomingChanges.length
         ? data.incomingChanges.map((f) => f.location).join(', ')
-        : 'No incoming file changes.';
+        : 'No added or modified files.';
+      this.mergePreviewText += ` Removed files: ${data.removedFiles.join(', ') || 'none'}. Plugin changes: ${data.pluginChanges.length}; removed plugins: ${data.removedPlugins.length}.`;
+      if (data.pluginHistoryAvailable === false) this.mergePreviewText += ' A selected legacy version has no plugin snapshot; current plugin information will be retained.';
       return {
         type: 'info',
         message:
-          'Preview ready. Source files replace destination files at the same path. Confirm to create a merge commit.',
+          'Preview ready. Independent changes are preserved. Conflicts require your explicit approval of the source version (including source deletions).',
       };
     });
   }
   compareCommits(): void {
     void this.perform(async () => {
-      const { diff } = await this.store.compare(
+      const { diff, pluginDiff } = await this.store.compare(
         this.selectedRepo.id,
         this.compareCommitAId,
         this.compareCommitBId,
@@ -122,6 +184,24 @@ export class App implements OnInit, OnDestroy {
           detail: f.before.checksum + ' → ' + f.after.checksum,
         })),
       ];
+      if (pluginDiff)
+        this.comparisonRows.push(
+          ...pluginDiff.added.map((plugin) => ({
+            name: `Plugin: ${plugin.name}`,
+            status: 'Added',
+            detail: plugin.version,
+          })),
+          ...pluginDiff.removed.map((plugin) => ({
+            name: `Plugin: ${plugin.name}`,
+            status: 'Removed',
+            detail: plugin.version,
+          })),
+          ...pluginDiff.modified.map((plugin) => ({
+            name: `Plugin: ${plugin.after.name}`,
+            status: 'Modified',
+            detail: `${plugin.before.version} → ${plugin.after.version} (${plugin.after.manufacturer})`,
+          })),
+        );
       return {
         type: 'info',
         message: this.comparisonRows.length
@@ -215,6 +295,7 @@ export class App implements OnInit, OnDestroy {
       );
       this.loginModalError = '';
       this.loginPassword = '';
+      this.registerMode = false;
       this.syncProfileForm();
       this.syncRepoSelections(this.store.getSelectedRepository());
       return result;
@@ -263,6 +344,7 @@ export class App implements OnInit, OnDestroy {
 
   ngOnInit(): void {
     if (!isPlatformBrowser(this.platformId)) return;
+    window.addEventListener('storage', this.onSessionStorage);
     void this.perform(async () => {
       await this.store.initialize();
       this.syncProfileForm();
@@ -274,6 +356,8 @@ export class App implements OnInit, OnDestroy {
   private audio: HTMLAudioElement | null = null;
 
   ngOnDestroy(): void {
+    if (isPlatformBrowser(this.platformId))
+      window.removeEventListener('storage', this.onSessionStorage);
     this.stopPlaybackTimer();
     this.audio?.pause();
     this.audio = null;
@@ -301,6 +385,19 @@ export class App implements OnInit, OnDestroy {
       this.mergePreviewKey = '';
       this.publishTitle = '';
       this.publishAudioFile = '';
+      this.uploadFiles = [];
+      this.editingPluginId = '';
+      this.pluginName = '';
+      this.pluginVersion = '';
+      this.pluginManufacturer = '';
+      this.commitMessage = '';
+      this.newBranchName = '';
+      this.branchSourceCommitId = '';
+      this.pullCommitId = '';
+      this.pendingRemovalId = '';
+      this.mergeConflicts = [];
+      this.acceptMergeConflicts = false;
+      this.mergePreviewToken = '';
       this.syncRepoSelections(this.selectedRepo);
     });
   }
@@ -343,7 +440,9 @@ export class App implements OnInit, OnDestroy {
     this.backendStatus = 'checking';
     this.backendMessage = 'Checking Express health...';
     try {
-      const res = await fetch(`${this.apiBaseUrl}/api/health`);
+      const res = await fetch(`${this.apiBaseUrl}/api/health`, {
+        signal: AbortSignal.timeout(10000),
+      });
       if (!res.ok) {
         this.backendStatus = 'offline';
         this.backendMessage = `API responded with HTTP ${res.status}`;
@@ -354,7 +453,7 @@ export class App implements OnInit, OnDestroy {
       this.backendMessage = `Express online (${data.status ?? 'ok'}) at ${this.apiBaseUrl}`;
     } catch {
       this.backendStatus = 'offline';
-      this.backendMessage = `Express unreachable at ${this.apiBaseUrl} (start the Express backend on port 8000)`;
+      this.backendMessage = `Express unreachable at ${this.apiBaseUrl} (check the configured API address and start Express)`;
     } finally {
       this.healthChanged.update((n) => n + 1);
     }
@@ -457,6 +556,7 @@ export class App implements OnInit, OnDestroy {
         this.uploadCategory,
       );
       this.uploadFiles = [];
+      if (this.fileInput) this.fileInput.value = '';
       return result;
     });
   }
@@ -509,13 +609,17 @@ export class App implements OnInit, OnDestroy {
     void this.perform(async () => {
       if (
         this.mergePreviewKey !==
-        [this.selectedRepo.id, this.mergeSourceBranch, this.mergeTargetBranch].join('|')
+          [this.selectedRepo.id, this.mergeSourceBranch, this.mergeTargetBranch].join('|') ||
+        !this.mergePreviewToken ||
+        this.previewRevision !== this.selectedRepo.revision
       )
-        throw new Error('Preview the selected branches before confirming.');
+        throw new Error('Preview the selected branches again before confirming.');
       const result = await this.store.mergeBranch(
         this.selectedRepo.id,
         this.mergeSourceBranch,
         this.mergeTargetBranch,
+        this.mergePreviewToken,
+        this.acceptMergeConflicts,
       );
       this.mergePreviewKey = '';
       this.mergePreviewText = '';
@@ -555,6 +659,13 @@ export class App implements OnInit, OnDestroy {
     );
   }
 
+  removeCollaborator(id: string): void {
+    void this.perform(async () => {
+      const result = await this.store.removeCollaborator(this.selectedRepo.id, id);
+      this.pendingRemovalId = '';
+      return result;
+    });
+  }
   publishSelectedVersion(): void {
     void this.perform(async () => {
       const result = await this.store.publishVersion(

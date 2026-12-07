@@ -2,7 +2,7 @@
 
 **Integration update (December 7, 2026):** The user authorized Angular/TypeScript and the existing Node.js/Express backend for this integration. Accounts, repositories, uploads/downloads, version control, plugins, publishing and social actions now use the API and local persistent storage. Supabase remains the database teammate's work. The earlier FastAPI and Next.js choices below are historical; they are not instructions to replace the current implementation. See docs/architecture/api-connection.md for current contracts, test results and limitations.
 
-Updated November 16, 2026.
+Updated December 7, 2026. Earlier framework choices are historical; the implementation below is authoritative.
 
 Reference: Git but for music brainstorm doc (5).pdf, supplied by the user.
 This replaces the older plan based on version (3).
@@ -10,13 +10,12 @@ This replaces the older plan based on version (3).
 ## Current choices
 
 - Frontend: Angular and TypeScript, owned by the frontend teammate. Node.js is also used for its development tools.
-- Backend: Python and FastAPI, following the user's latest choice.
+- Backend: Node.js and Express, reusing the existing working API.
 - Database: PostgreSQL through Supabase.
-- Accounts: Supabase Auth.
+- Accounts: local persistent sessions and hashed passwords today; Supabase Auth is planned and owned by the database teammate.
 - Source code: gabeheem/music-collab-platform on GitHub, using branches and pull requests.
 
-The user switched the backend to Python/FastAPI on November 16, 2026 because they are more comfortable with Python. This supersedes the earlier Node.js/Express decision and matches page 17 of the PDF.
-The earlier Next.js frontend and Next.js API plan is superseded.
+Earlier Next.js/FastAPI scaffolds are superseded by Angular/Express for this project.
 Keep code and documentation simple and natural, with enough detail for teammates to run and understand them.
 
 ## Requirements to track
@@ -86,7 +85,7 @@ unclear diagram details with the team instead of inventing behavior.
 
 ## Work order and current status
 
-The Express backend and Angular UI now implement the functional flows below using local JSON and uploaded-file storage. Supabase integration and concurrent multi-user working trees remain incomplete. See the API connection document for verified behavior and limitations.
+The Express backend and Angular UI now implement the functional flows below using local JSON and uploaded-file storage. Supabase integration remains planned. Working files are shared per repository, with revision checks and a pending-work owner preventing accidental concurrent overwrites. See the API connection document for verified behavior and limitations.
 
 1. Everyone runs their part locally and agrees on API payloads and schema.
 2. Sign in, create a repository, add a collaborator, check permissions.
@@ -100,8 +99,4 @@ is a proposed build sequence, not a deadline or permission to drop features.
 
 The user owns backend and version control. The frontend teammate owns UI setup.
 Coordinate schema and music features with their owners. Review each other's PRs.
-PR #1's Next.js frontend must not replace Angular. Its old scaffold needs reconciliation before
-merging. PR #2's Node backend is merged; the Python replacement is prepared separately. Main also contains an Angular starter. Do not merge incompatible
-scaffolds without resolving the overlap.
-
-
+The older Next.js/FastAPI scaffold PR must not replace the Angular/Express application. Do not merge or close that PR without the project owner's approval.

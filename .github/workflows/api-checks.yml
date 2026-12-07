@@ -4,6 +4,8 @@ on:
     branches:
       - integration/api-checks
       - integration/frontend-api
+      - maintenance/non-supabase-fixes
+      - main
   pull_request:
     branches:
       - main

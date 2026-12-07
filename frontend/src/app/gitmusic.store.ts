@@ -1,5 +1,5 @@
 import { Injectable, inject, signal } from '@angular/core';
-import { GitMusicApi } from './gitmusic.api';
+import { ApiError, GitMusicApi } from './gitmusic.api';
 import {
   FeedbackBanner,
   MusicRepository,
@@ -29,9 +29,19 @@ interface ApiCommit {
   date: string;
   previousCommitId: string;
   secondParentCommitId: string;
+  pluginState?: {
+    id: string;
+    name: string;
+    version: string;
+    manufacturer: string;
+    type: PluginEntry['pluginType'];
+  }[];
   projectState: ApiFile[];
 }
 interface ApiRepository {
+  revision?: number;
+  pendingOwnerId?: string | null;
+  pluginBaseline?: ApiCommit['pluginState'];
   id: string;
   name: string;
   description: string;
@@ -86,6 +96,8 @@ const signedOut = (): UserProfile => ({
   authenticated: false,
 });
 export const emptyRepository: MusicRepository = {
+  revision: 0,
+  pluginsChanged: false,
   id: '',
   name: '',
   description: '',
@@ -146,7 +158,13 @@ export class GitMusicStore {
     const head = r.commits.find(
       (c) => c.id === r.branches.find((b) => b.name === r.activeBranch)?.latestCommitId,
     );
+    const baseline = head?.pluginState ?? r.pluginBaseline;
+    const pluginValue = (items: NonNullable<ApiCommit['pluginState']>) =>
+      JSON.stringify([...items].sort((a, b) => a.id.localeCompare(b.id)));
     return {
+      revision: r.revision || 0,
+      pendingOwnerId: r.pendingOwnerId,
+      pluginsChanged: baseline !== undefined && pluginValue(baseline) !== pluginValue(r.plugins),
       id: r.id,
       name: r.name,
       description: r.description,
@@ -160,7 +178,11 @@ export class GitMusicStore {
       files: r.stagedFiles.map((f) =>
         this.file(
           f,
-          !head?.projectState.some((h) => h.location === f.location && h.checksum === f.checksum),
+          !head?.projectState.some((h) => h.location === f.location && h.checksum === f.checksum) &&
+            (this.state.repositories
+              .find((repo) => repo.id === r.id)
+              ?.files.find((old) => old.id === f.id)?.staged ??
+              true),
         ),
       ),
       collaborators: r.collaborators.map((c) => ({
@@ -180,6 +202,7 @@ export class GitMusicStore {
           author: c.authorName,
           createdAt: c.date,
           parentIds: [c.previousCommitId, c.secondParentCommitId].filter(Boolean),
+          pluginSnapshot: c.pluginState?.map((p) => ({ ...p, pluginType: p.type })),
           fileSnapshot: c.projectState.map((f) => this.file(f)),
         })),
       branches: r.branches.map((b) => ({
@@ -202,7 +225,7 @@ export class GitMusicStore {
       repoName: t.repositoryName,
       sourceCommitHash: t.sourceCommitId,
       audioFileName: t.audioFileName || '',
-      audioUrl: this.api.baseUrl + t.audioUrl,
+      audioUrl: /^https?:\/\//.test(t.audioUrl) ? t.audioUrl : this.api.baseUrl + t.audioUrl,
       durationSec:
         this.state.publishedTracks.find((existing) => existing.id === t.id)?.durationSec || 0,
       description: t.description,
@@ -230,10 +253,12 @@ export class GitMusicStore {
     await this.refresh();
   }
   async refresh(): Promise<void> {
+    const session = this.api.token;
     const [repos, tracks] = await Promise.all([
       this.api.request<{ repositories: ApiRepository[] }>('/repositories'),
       this.api.request<{ tracks: ApiTrack[] }>('/tracks'),
     ]);
+    if (session !== this.api.token) return;
     const repositories = repos.repositories.map((r) => this.repository(r));
     const saved =
       typeof localStorage === 'undefined' ? '' : localStorage.getItem('gitmusic_selected_repo');
@@ -271,15 +296,28 @@ export class GitMusicStore {
     );
     this.api.setToken(result.token);
     this.user(result.user);
-    await this.refresh();
-    return { type: 'success', message: result.message };
+    return this.afterSave(result.message);
+  }
+  clearSession(): void {
+    this.api.setToken('');
+    this.update({ user: signedOut(), repositories: [], selectedRepoId: '', publishedTracks: [] });
+    if (typeof localStorage !== 'undefined') localStorage.removeItem('gitmusic_selected_repo');
   }
   async logout(): Promise<FeedbackBanner> {
-    await this.api.request('/auth/logout', 'POST');
-    this.api.setToken('');
-    this.update({ user: signedOut(), repositories: [], selectedRepoId: '' });
-    await this.refresh();
-    return { type: 'success', message: 'Signed out.' };
+    let revoked = true;
+    try {
+      await this.api.request('/auth/logout', 'POST');
+    } catch {
+      revoked = false;
+    }
+    this.clearSession();
+    return revoked
+      ? { type: 'success', message: 'Signed out.' }
+      : {
+          type: 'info',
+          message:
+            'Signed out on this browser. The server session could not be revoked; sign in and out again when the API is available.',
+        };
   }
   async updateUserProfile(username: string, _email: string, bio: string): Promise<FeedbackBanner> {
     const result = await this.api.request<{ user: ApiUser; message: string }>(
@@ -288,13 +326,37 @@ export class GitMusicStore {
       { username, profileDescription: bio },
     );
     this.user(result.user);
-    await this.refresh();
-    return { type: 'success', message: result.message };
+    return this.afterSave(result.message);
+  }
+  private async afterSave(message: string): Promise<FeedbackBanner> {
+    try {
+      await this.refresh();
+      return { type: 'success', message };
+    } catch {
+      return {
+        type: 'info',
+        message: `${message} The server saved the change, but the workspace could not reload. Refresh Workspace before making more changes.`,
+      };
+    }
   }
   private async mutate(path: string, body?: unknown, method = 'POST'): Promise<FeedbackBanner> {
-    const result = await this.api.request<{ message: string }>(path, method, body);
-    await this.refresh();
-    return { type: 'success', message: result.message };
+    const id = path.split('/')[2];
+    const revision = this.state.repositories.find((repo) => repo.id === id)?.revision || 0;
+    try {
+      const result = await this.api.request<{ message: string }>(
+        path,
+        method,
+        body,
+        false,
+        revision,
+      );
+      return this.afterSave(result.message);
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) this.clearSession();
+      else if (error instanceof ApiError && [403, 409, 423, 428].includes(error.status))
+        await this.refresh().catch(() => {});
+      throw error;
+    }
   }
   async createRepository(input: object): Promise<FeedbackBanner> {
     const result = await this.api.request<{ repository: ApiRepository; message: string }>(
@@ -303,11 +365,12 @@ export class GitMusicStore {
       input,
     );
     this.update({ selectedRepoId: result.repository.id });
-    await this.refresh();
-    return { type: 'success', message: result.message };
+    return this.afterSave(result.message);
   }
   addOrPushFiles(id: string, files: File[], category: ProjectFileEntry['category']) {
     if (!files.length) throw new Error('Select at least one file to upload.');
+    if (files.length > 20 || files.some((file) => file.size === 0 || file.size > 100 * 1024 * 1024))
+      throw new Error('Choose up to 20 nonempty files, no larger than 100 MB each.');
     const body = new FormData();
     files.forEach((f) => body.append('files', f));
     body.append(
@@ -330,7 +393,10 @@ export class GitMusicStore {
     const fileIds = this.getSelectedRepository()
       .files.filter((f) => f.staged)
       .map((f) => f.id);
-    if (!fileIds.length) throw new Error('Stage at least one changed file before committing.');
+    if (!fileIds.length && !this.getSelectedRepository().pluginsChanged)
+      throw new Error(
+        'Stage at least one changed file or change plugin information before committing.',
+      );
     return this.mutate(`/repositories/${id}/commits`, { message, fileIds });
   }
   restoreCommitAsNewCommit(id: string, commit: string) {
@@ -343,17 +409,48 @@ export class GitMusicStore {
     return this.mutate(`/repositories/${id}/checkout`, { branchName });
   }
   mergePreview(id: string, sourceBranchName: string, destinationBranchName: string) {
-    return this.api.request<{ incomingChanges: ApiFile[] }>(`/repositories/${id}/merge`, 'POST', {
+    return this.api.request<{
+      incomingChanges: ApiFile[];
+      removedFiles: string[];
+      pluginChanges: unknown[];
+      removedPlugins: string[];
+      conflicts: {
+        kind: string;
+        path: string;
+        sourceDeleted: boolean;
+        destinationDeleted: boolean;
+        sourceSummary: string;
+        destinationSummary: string;
+      }[];
+      previewToken: string;
+      pluginHistoryAvailable: boolean;
+    }>(`/repositories/${id}/merge`, 'POST', {
       sourceBranchName,
       destinationBranchName,
       preview: true,
     });
   }
-  mergeBranch(id: string, sourceBranchName: string, destinationBranchName: string) {
-    return this.mutate(`/repositories/${id}/merge`, { sourceBranchName, destinationBranchName });
+  mergeBranch(
+    id: string,
+    sourceBranchName: string,
+    destinationBranchName: string,
+    previewToken: string,
+    acceptConflicts: boolean,
+  ) {
+    return this.mutate(`/repositories/${id}/merge`, {
+      sourceBranchName,
+      destinationBranchName,
+      previewToken,
+      acceptConflicts,
+    });
   }
   compare(id: string, base: string, head: string) {
     return this.api.request<{
+      pluginDiff?: {
+        added: PluginEntry[];
+        removed: PluginEntry[];
+        modified: { before: PluginEntry; after: PluginEntry }[];
+      } | null;
       diff: {
         added: ApiFile[];
         removed: ApiFile[];
@@ -392,6 +489,9 @@ export class GitMusicStore {
       { role: role.toLowerCase() },
       'PATCH',
     );
+  }
+  removeCollaborator(id: string, user: string) {
+    return this.mutate(`/repositories/${id}/collaborators/${user}`, undefined, 'DELETE');
   }
   publishVersion(
     id: string,

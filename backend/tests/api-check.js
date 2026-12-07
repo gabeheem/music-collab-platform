@@ -8,6 +8,12 @@ let token = '';
 async function request(method, path, body, status = 200, auth = token) {
   const headers = {};
   if (auth) headers.Authorization = 'Bearer ' + auth;
+  const match = path.match(/^\/repositories\/([^/?]+)/);
+  if (match && method !== 'GET') {
+    const snapshot = await fetch(base + '/repositories/' + match[1], {headers});
+    const data = await snapshot.json();
+    headers['If-Match'] = String(data.repository?.revision || 0);
+  }
   const options = { method, headers };
   if (body instanceof FormData) {
     options.body = body;
@@ -88,7 +94,7 @@ await request('POST', repo + '/commits', { message: 'Branch version' }, 201);
 const merge = { sourceBranchName: 'test', destinationBranchName: 'main' };
 const preview = await request('POST', repo + '/merge', { ...merge, preview: true });
 assert.equal(preview.preview, true);
-const merged = await request('POST', repo + '/merge', merge);
+const merged = await request('POST', repo + '/merge', { ...merge, previewToken: preview.previewToken, acceptConflicts: true });
 assert.equal(merged.repository.activeBranch, 'main');
 assert.ok(merged.repository.commits[0].secondParentCommitId);
 console.log('PASS: branch creation, merge preview and merge');

@@ -70,9 +70,16 @@ test("persistent local API integration", async (t) => {
   }
   let token = "";
   async function raw(url, method = "GET", body, auth = token) {
+    const match = url.match(/^\/repositories\/([^/?]+)/);
+    let revision;
+    if (match && method !== 'GET') {
+      const response = await fetch(base + '/repositories/' + match[1], {headers: auth ? {Authorization: `Bearer ${auth}`} : {}});
+      const snapshot = await response.json(); revision = snapshot.repository?.revision || 0;
+    }
     return fetch(base + url, {
       method,
       headers: {
+        ...(revision !== undefined ? {'If-Match': String(revision)} : {}),
         ...(auth ? { Authorization: `Bearer ${auth}` } : {}),
         ...(body && !(body instanceof FormData)
           ? { "Content-Type": "application/json" }
@@ -232,14 +239,16 @@ test("persistent local API integration", async (t) => {
         );
         await request(repo + "/collaborators/" + viewer.user.id, "PATCH", {
           role: "viewer",
-        });
+        }, 409);
+        await request(repo + '/commits', 'POST', {message: 'Editor plugin snapshot', fileIds: []}, 201, viewer.token);
+        await request(repo + "/collaborators/" + viewer.user.id, "PATCH", {role: "viewer"});
       },
     );
     await t.test(
       "real uploads, separate partial staging, checksum comparison and immutable old downloads",
       async () => {
         await upload("version one");
-        assert.equal((await request(repo)).repository.commits.length, 1);
+        assert.equal((await request(repo)).repository.commits.length, 2);
         first = (
           await request(repo + "/commits", "POST", { message: "First" }, 201)
         ).commit;
@@ -315,7 +324,7 @@ test("persistent local API integration", async (t) => {
         preview: true,
       });
       assert.equal(preview.incomingChanges.length, 1);
-      const result = await request(repo + "/merge", "POST", body);
+      const result = await request(repo + "/merge", "POST", {...body, previewToken: preview.previewToken, acceptConflicts: true});
       assert.ok(result.repository.commits[0].secondParentCommitId);
       await request(repo + "/checkout", "POST", { branchName: "alternate" });
       await request(repo + "/checkout", "POST", { branchName: "main" });
