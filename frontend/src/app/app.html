@@ -63,7 +63,7 @@
       <span class="brand-logo" aria-hidden="true">♪</span><span class="brand-title">GitMusic</span>
     </button>
     <nav id="primary-navigation" class="primary-nav" [class.navigation-open]="navigationOpen" aria-label="Primary sections">
-      <button type="button" class="nav-btn" [class.active]="activeTab === 'explore'" [attr.aria-current]="activeTab === 'explore' ? 'page' : null" (click)="setTab('explore')">
+      <button type="button" class="nav-btn" [class.active]="activeTab === 'explore' || activeTab === 'public-repository'" [attr.aria-current]="activeTab === 'explore' || activeTab === 'public-repository' ? 'page' : null" (click)="setTab('explore')">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m16 8-3 5-5 3 3-5z"/></svg>Explore
       </button>
       <button type="button" class="nav-btn" [class.active]="activeTab === 'repositories'" [attr.aria-current]="activeTab === 'repositories' ? 'page' : null" (click)="setTab('repositories')">
@@ -124,7 +124,7 @@
         class="input"
         [(ngModel)]="searchQuery"
         placeholder="Search tracks, artists, repositories, or musical key..."
-        aria-label="Search published tracks"
+        aria-label="Search published tracks and public repositories"
       />
       <div class="genre-pills">
         <button
@@ -135,6 +135,21 @@
           (click)="selectedGenre = genre"
         >
           {{ genre }}
+        </button>
+      </div>
+    </section>
+
+    <section class="card" aria-labelledby="public-repositories-title">
+      <h2 id="public-repositories-title">Public Repositories</h2>
+      <p *ngIf="!publicRepositories.length" class="muted">No public repositories match your search.</p>
+      <div class="repo-list">
+        <button *ngFor="let repo of publicRepositories" type="button" class="repo-item"
+          (click)="onSelectRepository(repo.id, true)">
+          <div class="repo-item-top">
+            <strong>{{ repo.name }}</strong>
+            <span class="muted small">{{ repo.owner }}</span>
+          </div>
+          <div *ngIf="repo.description" class="muted small">{{ repo.description }}</div>
         </button>
       </div>
     </section>
@@ -224,17 +239,17 @@
   </main>
 
   <!-- REPOSITORIES VIEW -->
-  <main *ngIf="activeTab === 'repositories'" class="content-container">
-    <div class="repo-layout">
-      <aside class="repo-sidebar">
+  <main *ngIf="activeTab === 'repositories' || activeTab === 'public-repository'" class="content-container">
+    <div [class.repo-layout]="activeTab === 'repositories'">
+      <aside *ngIf="activeTab === 'repositories'" class="repo-sidebar">
         <div class="card">
           <div class="section-head">
-            <h2>Repositories</h2>
-            <span class="badge">{{ repositories.length }}</span>
+            <h2>Your Repositories</h2>
+            <span class="badge">{{ workspaceRepositories.length }}</span>
           </div>
           <div class="repo-list">
             <button
-              *ngFor="let repo of repositories"
+              *ngFor="let repo of workspaceRepositories"
               type="button"
               class="repo-item"
               [class.selected]="!creatingRepository && repo.id === selectedRepo.id"
@@ -312,8 +327,12 @@
           </form>
       </section>
 
-      <p *ngIf="!creatingRepository && !selectedRepo.id" class="card">No repositories available. Create your first project.</p>
-      <section class="repo-main" *ngIf="!creatingRepository && selectedRepo.id">
+      <button *ngIf="activeTab === 'public-repository'" type="button" class="secondary-btn"
+        (click)="setTab('explore')">Back to Explore</button>
+      <p *ngIf="activeTab === 'repositories' && !creatingRepository && !workspaceRepositories.length" class="card">
+        {{ user.authenticated ? 'Your repositories and invitations will appear here.' : 'Sign in to see your repositories, or browse public projects in Explore.' }}
+      </p>
+      <section class="repo-main" *ngIf="showRepositoryWorkspace">
         <div class="card repo-banner">
           <div>
             <div class="badge-row">
@@ -908,22 +927,9 @@
         </p>
 
         <div class="stack-form">
-          <label class="field">
-            <span>Account Email</span>
-            <input type="email" class="input" [(ngModel)]="loginEmail" />
-          </label>
-          <label class="field">
-            <span>Password</span>
-            <input
-              type="password"
-              class="input"
-              [(ngModel)]="loginPassword"
-              placeholder="Enter password (6+ chars)"
-            />
-          </label>
           <div class="inline-row">
             <button type="button" class="secondary-btn" (click)="toggleAuth()">
-              {{ user.authenticated ? 'Sign Out' : 'Sign In' }}
+              Sign Out
             </button>
             <button type="button" class="ghost-btn" (click)="checkBackendHealth()">
               Test Express Health

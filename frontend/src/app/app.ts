@@ -325,7 +325,6 @@ export class App implements OnInit, OnDestroy {
   profileUsername = '';
   profileEmail = '';
   profileBio = '';
-  loginEmail = '';
   loginPassword = '';
   loginUsername = '';
   loginModalError = '';
@@ -364,6 +363,24 @@ export class App implements OnInit, OnDestroy {
 
   get repositories(): MusicRepository[] {
     return this.store.state.repositories;
+  }
+
+  get workspaceRepositories(): MusicRepository[] {
+    if (!this.user.authenticated) return [];
+    return this.repositories.filter(repo => repo.collaborators.some(member => member.id === this.user.id));
+  }
+
+  get publicRepositories(): MusicRepository[] {
+    const query = this.searchQuery.trim().toLowerCase();
+    return this.repositories.filter(repo => repo.visibility === 'public'
+      && [repo.name, repo.description, repo.owner, repo.musicalKey]
+        .some(value => value.toLowerCase().includes(query)));
+  }
+
+  get showRepositoryWorkspace(): boolean {
+    return !this.creatingRepository && (this.activeTab === 'public-repository'
+      ? !!this.selectedRepo.id && this.selectedRepo.visibility === 'public'
+      : this.workspaceRepositories.some(repo => repo.id === this.selectedRepo.id));
   }
 
   get selectedRepo(): MusicRepository {
@@ -426,6 +443,10 @@ export class App implements OnInit, OnDestroy {
       this.syncProfileForm();
     } else if (tab === 'repositories') {
       this.syncRepoSelections(this.store.getSelectedRepository());
+      const workspace = this.workspaceRepositories;
+      if (!workspace.some(repo => repo.id === this.selectedRepo.id) && workspace.length) {
+        this.onSelectRepository(workspace[0].id);
+      }
     }
   }
 
@@ -434,9 +455,10 @@ export class App implements OnInit, OnDestroy {
     this.syncRepoSelections(this.store.getSelectedRepository());
   }
 
-  onSelectRepository(repoId: string): void {
+  onSelectRepository(repoId: string, fromExplore = false): void {
     void this.perform(async () => {
       await this.store.selectRepository(repoId);
+      if (fromExplore) this.activeTab = 'public-repository';
       this.creatingRepository = false;
       this.comparisonRows = [];
       this.mergePreviewText = '';
@@ -491,7 +513,6 @@ export class App implements OnInit, OnDestroy {
     this.profileUsername = this.user.username;
     this.profileEmail = this.user.email;
     this.profileBio = this.user.bio;
-    this.loginEmail = this.user.email;
   }
 
   async checkBackendHealth(): Promise<void> {
@@ -758,9 +779,7 @@ export class App implements OnInit, OnDestroy {
 
   toggleAuth(): void {
     void this.perform(async () => {
-      const result = this.user.authenticated
-        ? await this.store.logout()
-        : await this.store.authenticate(this.loginEmail, this.loginPassword);
+      const result = await this.store.logout();
       this.creatingRepository = false;
       this.loginPassword = '';
       this.syncProfileForm();
