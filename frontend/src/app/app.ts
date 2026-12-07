@@ -1,5 +1,5 @@
 import { isPlatformBrowser, CommonModule } from '@angular/common';
-import { Component, OnDestroy, OnInit, inject, signal, PLATFORM_ID } from '@angular/core';
+import { Component, OnDestroy, OnInit, inject, signal, PLATFORM_ID, HostListener, ViewChild, ElementRef } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import {
   ActiveTab,
@@ -27,6 +27,57 @@ export class App implements OnInit, OnDestroy {
     if (event.key === 'gitmusic_token' && event.newValue !== this.store.api.token)
       window.location.reload();
   };
+  guestBrowsing = typeof localStorage !== 'undefined' && localStorage.getItem('gitmusic_guest_mode') === 'true';
+  authPromptOpen = false;
+  authPromptMessage = '';
+  navigationOpen = false;
+  @ViewChild('navigationToggle') private navigationToggle?: ElementRef<HTMLButtonElement>;
+  private authReturnFocus: HTMLElement | null = null;
+
+  openAuth(register = false, message = ''): void {
+    if (typeof document !== 'undefined') this.authReturnFocus = document.activeElement as HTMLElement;
+    this.registerMode = register;
+    this.loginModalError = '';
+    this.authPromptMessage = message;
+    this.authPromptOpen = true;
+    this.navigationOpen = false;
+  }
+  continueAsGuest(): void {
+    this.guestBrowsing = true;
+    if (typeof localStorage !== 'undefined') localStorage.setItem('gitmusic_guest_mode', 'true');
+    this.authPromptOpen = false;
+    this.authPromptMessage = '';
+    this.loginModalError = '';
+    this.loginPassword = '';
+    if (this.activeTab === 'profile') this.activeTab = 'explore';
+    this.authReturnFocus?.isConnected && this.authReturnFocus.focus();
+    // Logout clears private state; load the public workspace again without a session.
+    if (!this.repositories.length && !this.publishedTracks.length) {
+      void this.perform(async () => { await this.store.refresh(); });
+    }
+  }
+  private requireAccount(message = 'Sign in or create an account to make changes. Your browsing position will be kept.'): boolean {
+    if (this.user.authenticated) return true;
+    this.openAuth(false, message);
+    return false;
+  }
+  private performProtected(action: () => Promise<FeedbackBanner | void>): void {
+    if (this.requireAccount()) void this.perform(action);
+  }
+  get repositoryWriteDisabled(): boolean { return this.user.authenticated && (!this.canEdit || this.workingTreeLocked); }
+  toggleNavigation(): void { this.navigationOpen = !this.navigationOpen; }
+  @HostListener('document:keydown.escape', ['$event'])
+  closeNavigationOnEscape(event: Event): void {
+    if (this.navigationOpen) {
+      this.navigationOpen = false;
+      this.navigationToggle?.nativeElement.focus();
+      event.preventDefault();
+    }
+  }
+  @HostListener('document:click', ['$event'])
+  closeNavigationOutside(event: Event): void {
+    if (this.navigationOpen && event.target instanceof Element && !event.target.closest('.topbar')) this.navigationOpen = false;
+  }
   registerMode = false;
   registerUsername = '';
   uploadFiles: File[] = [];
@@ -131,6 +182,7 @@ export class App implements OnInit, OnDestroy {
     );
   }
   editPlugin(plugin: PluginEntry): void {
+    if (!this.requireAccount()) return;
     this.editingPluginId = plugin.id;
     this.pluginName = plugin.name;
     this.pluginVersion = plugin.version;
@@ -138,10 +190,10 @@ export class App implements OnInit, OnDestroy {
     this.pluginType = plugin.pluginType;
   }
   changeCollaboratorRole(id: string, role: string): void {
-    void this.perform(() => this.store.changeRole(this.selectedRepo.id, id, role));
+    void this.performProtected(() => this.store.changeRole(this.selectedRepo.id, id, role));
   }
   previewMerge(): void {
-    void this.perform(async () => {
+    void this.performProtected(async () => {
       const data = await this.store.mergePreview(
         this.selectedRepo.id,
         this.mergeSourceBranch,
@@ -278,7 +330,7 @@ export class App implements OnInit, OnDestroy {
   loginModalError = '';
 
   get isLoginModalOpen(): boolean {
-    return !this.user.authenticated;
+    return !this.user.authenticated && (!this.guestBrowsing || this.authPromptOpen);
   }
 
   toggleRegistration(): void {
@@ -296,6 +348,8 @@ export class App implements OnInit, OnDestroy {
       this.loginModalError = '';
       this.loginPassword = '';
       this.registerMode = false;
+      this.authPromptOpen = false; this.authPromptMessage = ''; this.guestBrowsing = false;
+      if (typeof localStorage !== 'undefined') localStorage.removeItem('gitmusic_guest_mode');
       this.syncProfileForm();
       this.syncRepoSelections(this.store.getSelectedRepository());
       return result;
@@ -364,6 +418,8 @@ export class App implements OnInit, OnDestroy {
   }
 
   setTab(tab: ActiveTab): void {
+    if (tab === 'profile' && !this.requireAccount('Sign in to view and edit your profile.')) return;
+    this.navigationOpen = false;
     this.activeTab = tab;
     if (tab === 'profile') {
       this.syncProfileForm();
@@ -450,7 +506,7 @@ export class App implements OnInit, OnDestroy {
       }
       const data = (await res.json()) as { status?: string };
       this.backendStatus = 'online';
-      this.backendMessage = `Express online (${data.status ?? 'ok'}) at ${this.apiBaseUrl}`;
+      this.backendMessage = `Express online (${data.status ?? 'ok'}) at ${this.apiBaseUrl || (typeof location !== 'undefined' ? location.origin : '/api')}`;
     } catch {
       this.backendStatus = 'offline';
       this.backendMessage = `Express unreachable at ${this.apiBaseUrl} (check the configured API address and start Express)`;
@@ -519,11 +575,11 @@ export class App implements OnInit, OnDestroy {
   }
 
   toggleLike(trackId: string): void {
-    void this.perform(() => this.store.toggleLike(trackId));
+    void this.performProtected(() => this.store.toggleLike(trackId));
   }
 
   submitComment(trackId: string): void {
-    void this.perform(async () => {
+    void this.performProtected(async () => {
       const result = await this.store.addComment(trackId, this.commentDrafts[trackId] || '');
       this.commentDrafts[trackId] = '';
       return result;
@@ -531,7 +587,7 @@ export class App implements OnInit, OnDestroy {
   }
 
   createRepository(): void {
-    void this.perform(async () => {
+    void this.performProtected(async () => {
       const result = await this.store.createRepository({
         name: this.newRepoName,
         dawFormat: this.newRepoDaw,
@@ -549,7 +605,7 @@ export class App implements OnInit, OnDestroy {
   }
 
   pushFiles(): void {
-    void this.perform(async () => {
+    void this.performProtected(async () => {
       const result = await this.store.addOrPushFiles(
         this.selectedRepo.id,
         this.uploadFiles,
@@ -572,11 +628,12 @@ export class App implements OnInit, OnDestroy {
   }
 
   toggleStage(fileId: string): void {
+    if (!this.requireAccount()) return;
     this.store.toggleStageFile(this.selectedRepo.id, fileId);
   }
 
   commitStagedChanges(): void {
-    void this.perform(async () => {
+    void this.performProtected(async () => {
       const result = await this.store.createCommit(this.selectedRepo.id, this.commitMessage);
       this.commitMessage = '';
       return result;
@@ -584,13 +641,13 @@ export class App implements OnInit, OnDestroy {
   }
 
   restoreSelectedCommit(): void {
-    void this.perform(() =>
+    void this.performProtected(() =>
       this.store.restoreCommitAsNewCommit(this.selectedRepo.id, this.restoreCommitId),
     );
   }
 
   createNewBranch(): void {
-    void this.perform(async () => {
+    void this.performProtected(async () => {
       const result = await this.store.createBranch(
         this.selectedRepo.id,
         this.newBranchName,
@@ -602,11 +659,11 @@ export class App implements OnInit, OnDestroy {
   }
 
   switchToBranch(branchName: string): void {
-    void this.perform(() => this.store.switchBranch(this.selectedRepo.id, branchName));
+    void this.performProtected(() => this.store.switchBranch(this.selectedRepo.id, branchName));
   }
 
   executeMerge(): void {
-    void this.perform(async () => {
+    void this.performProtected(async () => {
       if (
         this.mergePreviewKey !==
           [this.selectedRepo.id, this.mergeSourceBranch, this.mergeTargetBranch].join('|') ||
@@ -628,7 +685,7 @@ export class App implements OnInit, OnDestroy {
   }
 
   addPluginEntry(): void {
-    void this.perform(async () => {
+    void this.performProtected(async () => {
       const result = await this.store.addPlugin(
         this.selectedRepo.id,
         this.pluginName,
@@ -646,11 +703,11 @@ export class App implements OnInit, OnDestroy {
   }
 
   deletePluginEntry(pluginId: string): void {
-    void this.perform(() => this.store.removePlugin(this.selectedRepo.id, pluginId));
+    void this.performProtected(() => this.store.removePlugin(this.selectedRepo.id, pluginId));
   }
 
   addCollaboratorEntry(): void {
-    void this.perform(() =>
+    void this.performProtected(() =>
       this.store.addCollaborator(
         this.selectedRepo.id,
         this.collaboratorUsername,
@@ -660,14 +717,14 @@ export class App implements OnInit, OnDestroy {
   }
 
   removeCollaborator(id: string): void {
-    void this.perform(async () => {
+    void this.performProtected(async () => {
       const result = await this.store.removeCollaborator(this.selectedRepo.id, id);
       this.pendingRemovalId = '';
       return result;
     });
   }
   publishSelectedVersion(): void {
-    void this.perform(async () => {
+    void this.performProtected(async () => {
       const result = await this.store.publishVersion(
         this.selectedRepo.id,
         this.publishCommitId,
@@ -682,7 +739,7 @@ export class App implements OnInit, OnDestroy {
   }
 
   saveProfile(): void {
-    void this.perform(() =>
+    void this.performProtected(() =>
       this.store.updateUserProfile(this.profileUsername, this.profileEmail, this.profileBio),
     );
   }

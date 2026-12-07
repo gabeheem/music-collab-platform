@@ -392,6 +392,50 @@ test("maintenance regression workflows", async (t) => {
         assert.equal((await request(repo)).repository.revision, revision);
       },
     );
+    let guestRepository, guestTrack;
+    await t.test('guests can inspect public projects, download versions and stream published audio', async () => {
+      const created = await request('/repositories','POST',{name:'Guest public project',visibility:'public'},201);
+      guestRepository = '/repositories/' + created.repository.id;
+      const initial = created.repository.commits[0].id;
+      const audio = Buffer.alloc(44 + 16000);
+      audio.write('RIFF'); audio.writeUInt32LE(audio.length - 8,4); audio.write('WAVEfmt ',8);
+      audio.writeUInt32LE(16,16); audio.writeUInt16LE(1,20); audio.writeUInt16LE(1,22);
+      audio.writeUInt32LE(8000,24); audio.writeUInt32LE(16000,28); audio.writeUInt16LE(2,32); audio.writeUInt16LE(16,34);
+      audio.write('data',36); audio.writeUInt32LE(16000,40);
+      await upload(guestRepository,audio,'guest-mix.wav');
+      const saved = (await commit(guestRepository,'Public audio version')).commit;
+      const published = await request(guestRepository + '/publish','POST',{title:'Guest audio',sourceCommitId:saved.id},201);
+      guestTrack = published.track.id;
+      const repositories = await request('/repositories','GET',undefined,200,'');
+      assert.ok(repositories.repositories.some(repo=>guestRepository.endsWith(repo.id)));
+      assert.ok(repositories.repositories.every(repo=>repo.visibility==='public'));
+      assert.equal((await request(guestRepository,'GET',undefined,200,'')).role,null);
+      const compared = await request(guestRepository + `/compare?base=${initial}&head=${saved.id}`,'GET',undefined,200,'');
+      assert.equal(compared.diff.added.length,1);
+      const manifest = await request(guestRepository + '/pull?commitId='+saved.id,'GET',undefined,200,'');
+      assert.equal(manifest.files[0].id,saved.projectState[0].id);
+      const download = await fetch(base + guestRepository + `/pull?commitId=${saved.id}&fileId=${saved.projectState[0].id}`);
+      assert.equal(download.status,200); assert.deepEqual(Buffer.from(await download.arrayBuffer()),audio);
+      const zip = await fetch(base + guestRepository + '/pull?format=zip');
+      assert.equal(zip.status,200); assert.equal(Buffer.from(await zip.arrayBuffer()).readUInt32LE(0),0x04034b50);
+      const stream = await fetch(base + '/tracks/' + guestTrack + '/stream');
+      assert.equal(stream.status,200); assert.deepEqual(Buffer.from(await stream.arrayBuffer()),audio);
+    });
+    await t.test('guest access never grants private reads, profile access or mutations', async () => {
+      const privateRepo = await create('Guest access must be denied');
+      for (const suffix of ['', '/compare?base=x&head=y','/pull','/pull?format=zip']) await request(privateRepo+suffix,'GET',undefined,403,'');
+      await request('/users/me','GET',undefined,401,'');
+      await request('/repositories','POST',{name:'Unauthorized'},401,'');
+      for (const [suffix,method,body] of [['/plugins','POST',{name:'No'}],['/commits','POST',{message:'No'}],['/branches','POST',{name:'No'}],['/checkout','POST',{branchName:'main'}],['/merge','POST',{preview:true}],['/publish','POST',{title:'No'}],['/collaborators','POST',{identifier:viewer.user.username}],['/collaborators/'+viewer.user.id,'DELETE',undefined]]) await request(guestRepository+suffix,method,body,401,'');
+      const before = await readdir(process.env.GITMUSIC_UPLOADS_DIR);
+      const form = new FormData(); form.append('files',new Blob(['blocked']),'blocked.txt');
+      await request(guestRepository+'/push','POST',form,401,'');
+      assert.deepEqual(await readdir(process.env.GITMUSIC_UPLOADS_DIR),before);
+      await request('/tracks/'+guestTrack+'/like','POST',{},401,'');
+      await request('/tracks/'+guestTrack+'/comments','POST',{text:'No'},401,'');
+      const tracks = await request('/tracks','GET',undefined,200,'');
+      assert.deepEqual(tracks.tracks.find(track=>track.id===guestTrack).likes,[]);
+    });
     await t.test(
       "legacy snapshots keep unknown plugin history explicit after restart",
       async () => {

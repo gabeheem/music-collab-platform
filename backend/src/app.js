@@ -798,10 +798,10 @@ if (supabase) {
   });
 
   // FR 4.2: Pull Project (Download manifest & files bundle)
-  app.get('/api/repositories/:id/pull', requireAuth, (req, res) => {
+  app.get('/api/repositories/:id/pull', (req, res) => {
     const repo = store.data.repositories.find((r) => r.id === req.params.id);
     if (!repo) return res.status(404).json({ error: 'Repository not found.' });
-    const role = getRepoRole(repo, req.user.id);
+    const role = getRepoRole(repo, req.user?.id);
     if (repo.visibility === 'private' && !role) {
       return res.status(403).json({ error: 'Access denied to pull private repository.' });
     }
