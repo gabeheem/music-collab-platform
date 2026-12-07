@@ -6,6 +6,7 @@ node_modules/
 dist/
 .DS_Store
 .vscode/
+.idea/
 backend/data/
 backend/uploads/
 frontend/.angular/
