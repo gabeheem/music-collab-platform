@@ -73,6 +73,7 @@ interface ApiUser {
 }
 interface ApiTrack {
   id: string;
+  repositoryId: string;
   title: string;
   artistName: string;
   genre: string;
@@ -223,6 +224,7 @@ export class GitMusicStore {
       bpm: t.bpm,
       musicalKey: t.musicalKey || '',
       repoName: t.repositoryName,
+      repositoryId: t.repositoryId,
       sourceCommitHash: t.sourceCommitId,
       audioFileName: t.audioFileName || '',
       audioUrl: /^https?:\/\//.test(t.audioUrl) ? t.audioUrl : this.api.baseUrl + t.audioUrl,

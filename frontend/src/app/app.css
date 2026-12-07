@@ -220,6 +220,16 @@
   gap: 12px;
 }
 
+.explore-feed {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.track-header + .explore-audio,
+.explore-audio + .explore-audio {
+  padding-top: 12px;
+  border-top: 1px solid var(--border-subtle);
+}
+
 .track-header {
   display: flex;
   justify-content: space-between;
