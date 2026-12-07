@@ -11,11 +11,16 @@ describe('Guest browsing and primary navigation', () => {
   const outsideRepo = {...repository, id: 'repo-outside', name: 'Another producer’s session', ownerId: 'another-user',
     collaborators: [{userId:'another-user', username:'Another producer', role:'owner', dateAdded:'2026-12-01'}]};
   const privateRepo = {...repository, id: 'repo-private', name: 'Private session', visibility: 'private'};
+  const olderMix = {...track, id:'track-older', title:'Old mix', genre:'Hip hop',
+    sourceCommitId:'older-commit', publicationDate:'2026-12-05'};
+  const repoWithHistory = {...repository, commits: [...repository.commits, {
+    ...repository.commits[0], id:'older-commit', date:'2026-11-29'
+  }]};
   const request = vi.fn(async (path:string) => {
-    if (path === '/repositories') return {repositories:api.token ? [repository, outsideRepo, privateRepo] : [repository, outsideRepo]};
+    if (path === '/repositories') return {repositories:api.token ? [repoWithHistory, outsideRepo, privateRepo] : [repoWithHistory, outsideRepo]};
     if (path === '/repositories/' + outsideRepo.id) return {repository:outsideRepo};
     if (path === '/repositories/' + repository.id) return {repository};
-    if (path === '/tracks') return {tracks:[track]};
+    if (path === '/tracks') return {tracks:[track, olderMix]};
     if (path === '/auth/login') return {token:'real-server-session',user,message:'Signed in'};
     if (path === '/users/me') return {user};
     return {message:'Saved'};
@@ -168,6 +173,7 @@ describe('Guest browsing and primary navigation', () => {
     const cards = [...projects.querySelectorAll('article')] as HTMLElement[];
     expect(cards).toHaveLength(2);
     expect(cards[0].textContent).toContain('Public mix');
+    expect(cards[0].textContent).not.toContain('Old mix');
     expect(cards[0].querySelector('.play-btn')).not.toBeNull();
     expect(cards[1].textContent).toContain('No published audio yet.');
     expect(cards[1].querySelector('.play-btn')).toBeNull();
@@ -182,5 +188,15 @@ describe('Guest browsing and primary navigation', () => {
     button('Browse public repositories').click();
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('[aria-label="Explore feed"]')).not.toBeNull();
+  });
+
+  it('does not bring back an older published commit when searching or filtering', () => {
+    const app = fixture.componentInstance;
+    expect(app.genres).toEqual(['All', 'Electronic']);
+    app.searchQuery = 'Old mix';
+    expect(app.exploreCards).toEqual([]);
+    app.searchQuery = '';
+    app.selectedGenre = 'Hip hop';
+    expect(app.exploreCards).toEqual([]);
   });
 });
