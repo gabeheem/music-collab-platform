@@ -25,11 +25,11 @@ npm ci
 npm start
 ```
 
-Open http://localhost:4200. Register your own account in the sign-in dialog. A new installation starts empty; there are no demo credentials. Leave SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY unset for the current local authentication/storage mode. No external API keys are required.
+Open http://localhost:4200. Register your own account in the sign-in dialog. Local storage starts empty. Leave the Supabase variables blank for local development.
 
 ## API address and collaboration
 
-Development uses frontend/src/environments/environment.development.ts. Production uses environment.ts; its default empty apiBaseUrl means the same origin. Route /api to Express using your hosting reverse proxy, or set a public API origin there before building. Keep FRONTEND_URL on the backend aligned with the browser origin. Never put private values in Angular files. No Supabase configuration is required for these fixes.
+Development reads `frontend/src/environments/environment.development.ts`. The production build uses same-origin `/api` requests by default. Render serves the built frontend and Express API from the same service. For a separate frontend host, configure the public API URL before building and set the backend's `FRONTEND_URL` to the browser origin. See [Supabase setup](docs/architecture/supabase-rollout.md) for backend credentials.
 
 Working files are shared per repository. The first author with uncommitted files or plugins owns that pending work until they commit or explicitly restore. Other editors can read/download but cannot replace it. Refresh Workspace reloads the latest revision. A stale tab gets a clear conflict message instead of overwriting newer work. Coordinate access with the pending author; this is not a separate working tree for every collaborator.
 
@@ -60,6 +60,6 @@ npm run build
 
 Express is plain JavaScript and has no compilation step; `node --check src/app.js` and `node --check src/store.js` check syntax. `npm start` starts it without file watching. The frontend production build includes browser and SSR bundles.
 
-Data is stored in backend/data/gitmusic-db.json; uploaded bytes are in backend/uploads. Both directories are ignored by Git. Back up both together. Browser localStorage holds the session token and selected repository ID, not project records or passwords. Uploads allow up to 20 files per request, 100 MB per file, using the existing extension allowlist in backend/src/store.js. Playback support depends on the browser's audio codecs.
+In local mode, records are saved in `backend/data/gitmusic-db.json` and files in `backend/uploads`. Back up both together. Browser localStorage holds the session token and UI preferences. Uploads allow up to 20 files per request, 100 MB per file. The backend allowlist is in `backend/src/store.js`. Playback depends on browser codec support.
 
-See docs/architecture/api-connection.md for API changes, limitations and presentation notes.
+See the [API reference](docs/architecture/api-connection.md) for endpoint details.

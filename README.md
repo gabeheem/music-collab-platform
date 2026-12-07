@@ -1,11 +1,22 @@
 # GitMusic
 
-A collaborative music platform with project version history and music discovery.
+A CIS 375 Software Engineering project for collaborating on music files and sharing published mixes.
 
-GitMusic combines Angular/TypeScript with Node.js/Express. Supabase is planned; the current backend uses local JSON data and file storage. The Angular frontend now uses the Express API for accounts, repositories, files, version control, publishing and social actions.
+[Open the live demo](https://gitmusic.onrender.com/). Choose **Continue as guest** to browse public repositories and play tracks. Create an account to start a project or collaborate.
 
-See [setup instructions](How%20to%20run%20gitmusic.md) and [project requirements](docs/requirements/project-plan.md).
+## Features
 
-See [API contracts and presentation notes](docs/architecture/api-connection.md) for implementation details, verification results, limitations and the Supabase handoff.
+- Public and private repositories with owner, editor, and viewer roles.
+- Upload and preview stems or full mixes, save commits, compare versions, restore files, and review branch merges.
+- Publish audio from a saved commit. Explore shows the latest published version of each project and supports likes and comments.
 
-Repository edits use revision checks and protect another collaborator's pending work. New commits include plugin snapshots. Supabase work remains separate.
+## Architecture and setup
+
+Angular sends HTTP requests to the Node.js/Express API. Express manages sessions and repository permissions. The Render deployment stores structured records in Supabase PostgreSQL and project files in a private Supabase Storage bucket. Local development can run with JSON and disk storage.
+
+- [Run GitMusic locally and run the tests](How%20to%20run%20gitmusic.md)
+- [API reference](docs/architecture/api-connection.md)
+- [Supabase and deployment setup](docs/architecture/supabase-rollout.md)
+- [Project requirements](docs/requirements/project-plan.md)
+
+Team: Daniel Caro, Jack Henson, Gabriel Ibrahim, Ramzi Lahbib, and Robert Papalas.
