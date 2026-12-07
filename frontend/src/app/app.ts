@@ -386,8 +386,32 @@ export class App implements OnInit, OnDestroy {
   }
 
   get genres(): string[] {
-    const set = new Set(this.publishedTracks.map((t) => t.genre));
+    const set = new Set([...this.latestPublishedTracks().values()].map(track => track.genre));
     return ['All', ...Array.from(set)];
+  }
+
+  private latestPublishedTracks(): Map<string, PublishedTrack> {
+    const commitDates = new Map<string, number>();
+    for (const repo of this.repositories) {
+      if (repo.visibility !== 'public') continue;
+      for (const commit of repo.commits) {
+        commitDates.set(repo.id + ':' + commit.id, Date.parse(commit.createdAt));
+      }
+    }
+    const versionTime = (track: PublishedTrack) => {
+      const commitTime = commitDates.get(track.repositoryId + ':' + track.sourceCommitHash);
+      return commitTime !== undefined && Number.isFinite(commitTime) ? commitTime : Date.parse(track.publishedAt);
+    };
+    const latest = new Map<string, PublishedTrack>();
+    for (const track of this.publishedTracks) {
+      const current = latest.get(track.repositoryId);
+      // Compare saved versions first. A later publication of the same commit wins a tie.
+      if (!current || versionTime(track) > versionTime(current) ||
+          (versionTime(track) === versionTime(current) && Date.parse(track.publishedAt) > Date.parse(current.publishedAt))) {
+        latest.set(track.repositoryId, track);
+      }
+    }
+    return latest;
   }
 
   get exploreCards(): { id: string; repository: MusicRepository | null; tracks: PublishedTrack[] }[] {
@@ -398,16 +422,12 @@ export class App implements OnInit, OnDestroy {
     const allGenres = this.selectedGenre === 'All';
     const publicRepos = this.repositories.filter(repo => repo.visibility === 'public');
     const publicIds = new Set(publicRepos.map(repo => repo.id));
-    const tracksByRepo = new Map<string, PublishedTrack[]>();
-    for (const track of this.publishedTracks) {
-      if (!allGenres && track.genre !== this.selectedGenre) continue;
-      const tracks = tracksByRepo.get(track.repositoryId) ?? [];
-      tracks.push(track);
-      tracksByRepo.set(track.repositoryId, tracks);
-    }
+    const tracksByRepo = this.latestPublishedTracks();
+    const matchesGenre = (track: PublishedTrack) => allGenres || track.genre === this.selectedGenre;
     const cards = publicRepos.flatMap(repository => {
       const repositoryMatches = matches(repository.name, repository.description, repository.owner, repository.musicalKey);
-      const tracks = (tracksByRepo.get(repository.id) ?? []).filter(track => repositoryMatches || matchesTrack(track));
+      const track = tracksByRepo.get(repository.id);
+      const tracks = track && matchesGenre(track) && (repositoryMatches || matchesTrack(track)) ? [track] : [];
       return tracks.length || (allGenres && repositoryMatches)
         ? [{ id: 'repo:' + repository.id, repository, tracks }]
         : [];
@@ -415,9 +435,9 @@ export class App implements OnInit, OnDestroy {
     // A published track can be public even when its source repository is private.
     return [
       ...cards,
-      ...[...tracksByRepo.values()].flatMap(tracks => tracks
-        .filter(track => !publicIds.has(track.repositoryId) && matchesTrack(track))
-        .map(track => ({ id: 'track:' + track.id, repository: null, tracks: [track] }))),
+      ...[...tracksByRepo.values()]
+        .filter(track => !publicIds.has(track.repositoryId) && matchesGenre(track) && matchesTrack(track))
+        .map(track => ({ id: 'track:' + track.id, repository: null, tracks: [track] })),
     ];
   }
 
