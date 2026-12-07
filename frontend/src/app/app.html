@@ -9,7 +9,8 @@
     <div class="login-modal-header">
       <div class="brand-logo" aria-hidden="true">♪</div>
       <h2 id="loginModalTitle">Sign in to GitMusic</h2>
-      <p class="muted small">Sign in or register to open your workspace.</p>
+      <p class="muted small">Sign in to collaborate, or browse public music and projects as a guest.</p>
+      <p *ngIf="authPromptMessage" class="muted small" role="status">{{ authPromptMessage }}</p>
     </div>
 
     <button type="button" class="secondary-btn btn-sm" [disabled]="busy()" (click)="toggleRegistration()">{{ registerMode ? 'Already registered? Sign In' : 'Create an account' }}</button>
@@ -48,63 +49,40 @@
 
       <button type="submit" [disabled]="busy()" class="primary-btn full-width">{{ registerMode ? 'Register' : 'Log In' }}</button>
     </form>
+    <button type="button" class="ghost-btn full-width guest-continue" [disabled]="busy()" (click)="continueAsGuest()">Continue as guest</button>
   </div>
 </div>
 <div class="app-shell">
   <p *ngIf="busy()" class="banner info" role="status">Loading…</p>
   <fieldset [disabled]="busy() || isLoginModalOpen" style="border:0;margin:0;padding:0;min-width:0">
   <header class="topbar">
-    <div class="brand-group">
-      <div class="brand-logo" aria-hidden="true">♪</div>
-      <div>
-        <div class="brand-title">GitMusic</div>
-        <div class="brand-subtitle">Music Version Control &amp; Track Discovery</div>
-      </div>
-    </div>
-
-    <nav class="nav-tabs" aria-label="Primary sections">
-      <button
-        type="button"
-        class="nav-btn"
-        [class.active]="activeTab === 'explore'"
-        (click)="setTab('explore')"
-      >
-        Explore
+    <button #navigationToggle type="button" class="header-icon nav-toggle" [attr.aria-label]="navigationOpen ? 'Close navigation' : 'Open navigation'" [attr.aria-expanded]="navigationOpen" aria-controls="primary-navigation" (click)="toggleNavigation()">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path [attr.d]="navigationOpen ? 'M6 6l12 12M18 6L6 18' : 'M3 6h18M3 12h18M3 18h18'" /></svg>
+    </button>
+    <button type="button" class="header-brand" aria-label="GitMusic home" (click)="setTab('explore')">
+      <span class="brand-logo" aria-hidden="true">♪</span><span class="brand-title">GitMusic</span>
+    </button>
+    <nav id="primary-navigation" class="primary-nav" [class.navigation-open]="navigationOpen" aria-label="Primary sections">
+      <button type="button" class="nav-btn" [class.active]="activeTab === 'explore'" [attr.aria-current]="activeTab === 'explore' ? 'page' : null" (click)="setTab('explore')">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m16 8-3 5-5 3 3-5z"/></svg>Explore
       </button>
-      <button
-        type="button"
-        class="nav-btn"
-        [class.active]="activeTab === 'repositories'"
-        (click)="setTab('repositories')"
-      >
-        Repositories
-      </button>
-      <button
-        type="button"
-        class="nav-btn"
-        [class.active]="activeTab === 'profile'"
-        (click)="setTab('profile')"
-      >
-        Profile
+      <button type="button" class="nav-btn" [class.active]="activeTab === 'repositories'" [attr.aria-current]="activeTab === 'repositories' ? 'page' : null" (click)="setTab('repositories')">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h7l2 3h9v12H3z"/></svg>Repositories
       </button>
     </nav>
-
     <div class="topbar-right">
-      <button
-        type="button"
-        class="api-pill"
-        [class.online]="backendStatus === 'online'"
-        [class.offline]="backendStatus === 'offline'"
-        (click)="checkBackendHealth()"
-        title="Click to re-check Express /api/health"
-      >
-        <span class="status-dot"></span>
-        <span>{{ backendMessage }}</span>
+      <button type="button" class="api-pill header-tool" [class.online]="backendStatus === 'online'" [class.offline]="backendStatus === 'offline'" (click)="checkBackendHealth()" [attr.aria-label]="'API status: ' + backendMessage + '. Click to recheck.'" [title]="backendMessage">
+        <span class="status-dot" aria-hidden="true"></span><span>{{ backendStatus === 'online' ? 'Online' : backendStatus === 'offline' ? 'Offline' : 'Connecting' }}</span>
       </button>
-      <button type="button" class="ghost-btn" (click)="resetWorkspace()">Refresh Workspace</button>
-      <button type="button" class="ghost-btn" (click)="setTab('profile')">
-        &#64;{{ user.username }}
-      </button>
+      <button type="button" class="header-icon header-tool" aria-label="Refresh workspace" title="Refresh workspace" (click)="resetWorkspace()"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5M6 7a7 7 0 0 1 12-1l2 6M4 12l2 6a7 7 0 0 0 12-1"/></svg></button>
+      <ng-container *ngIf="user.authenticated; else guestAccount">
+        <button type="button" class="profile-link" [class.profile-active]="activeTab === 'profile'" [attr.aria-label]="'Open profile for ' + user.username" [title]="'Profile: @' + user.username" (click)="setTab('profile')"><span aria-hidden="true">{{ user.username.slice(0,2).toUpperCase() }}</span></button>
+      </ng-container>
+      <ng-template #guestAccount>
+        <span *ngIf="guestBrowsing" class="guest-indicator">Guest</span>
+        <button type="button" class="header-auth" (click)="openAuth(false)">Sign in</button>
+        <button type="button" class="header-auth header-register" (click)="openAuth(true)">Create account</button>
+      </ng-template>
     </div>
   </header>
 
@@ -410,7 +388,8 @@
           </button>
         </div>
 
-        <p *ngIf="!canEdit" class="muted small">Read-only access. Only owners and editors can change this repository.</p>
+        <p *ngIf="!user.authenticated" class="muted small">Browsing a public project as a guest. <button type="button" class="secondary-btn btn-sm" (click)="openAuth(false, 'Sign in to collaborate on a project.')">Sign in to collaborate</button></p>
+        <p *ngIf="user.authenticated && !canEdit" class="muted small">Read-only access. Only owners and editors can change this repository.</p>
         <label class="field"><span>Pull saved version</span><select class="input" [(ngModel)]="pullCommitId"><option value="">Active branch head</option><option *ngFor="let c of selectedRepo.commits" [value]="c.id">{{ c.shortHash }} — {{ c.message }}</option></select></label>
         <p *ngIf="workingTreeLocked" class="banner info">Pending work belongs to &#64;{{ pendingOwnerName }}. You can read and download; ask them to commit or restore before editing. Refresh Workspace to check again.</p>
         <!-- FILES, PUSH & PULL + COMMIT -->
@@ -447,7 +426,7 @@
               </label>
               <div class="field"><span>{{ uploadFiles.length }} file(s) selected. Maximum 100 MB each.</span></div>
               <div class="field align-end">
-                <button type="button" class="primary-btn full-width" [disabled]="!canEdit || workingTreeLocked" (click)="pushFiles()">
+                <button type="button" class="primary-btn full-width" [disabled]="repositoryWriteDisabled" (click)="pushFiles()">
                   Push File
                 </button>
               </div>
@@ -517,7 +496,7 @@
                 placeholder="Commit message (e.g., Add sidechain compression and vocal stem)..."
                 (keyup.enter)="commitStagedChanges()"
               />
-              <button type="button" class="primary-btn" [disabled]="!canEdit || workingTreeLocked" (click)="commitStagedChanges()">
+              <button type="button" class="primary-btn" [disabled]="repositoryWriteDisabled" (click)="commitStagedChanges()">
                 Create Commit
               </button>
             </div>
@@ -623,7 +602,7 @@
                   {{ c.shortHash }} ({{ c.branchName }}) — {{ c.message }}
                 </option>
               </select>
-              <button type="button" class="secondary-btn" [disabled]="!canEdit || workingTreeLocked" (click)="restoreSelectedCommit()">
+              <button type="button" class="secondary-btn" [disabled]="repositoryWriteDisabled" (click)="restoreSelectedCommit()">
                 Restore as New Commit
               </button>
             </div>
@@ -642,7 +621,7 @@
                 [(ngModel)]="newBranchName"
                 placeholder="New branch name (e.g., alt-chorus-mix)"
               />
-              <button type="button" class="primary-btn" [disabled]="!canEdit || workingTreeLocked" (click)="createNewBranch()">
+              <button type="button" class="primary-btn" [disabled]="repositoryWriteDisabled" (click)="createNewBranch()">
                 Create &amp; Checkout
               </button>
             </div>
@@ -677,7 +656,7 @@
               Merge file versions from a source branch into a destination branch and create a merge
               commit.
             </p>
-            <button type="button" class="secondary-btn" [disabled]="!canEdit || workingTreeLocked" (click)="previewMerge()">Preview Merge</button><p *ngIf="mergePreviewText">{{ mergePreviewText }}</p>
+            <button type="button" class="secondary-btn" [disabled]="repositoryWriteDisabled" (click)="previewMerge()">Preview Merge</button><p *ngIf="mergePreviewText">{{ mergePreviewText }}</p>
             <div *ngIf="mergeConflicts.length" class="card">
               <h3>Conflicts to review</h3>
               <p class="muted small">Both branches changed these items. Confirming with approval uses the source version; a source deletion removes the item.</p>
@@ -702,7 +681,7 @@
                 </select>
               </label>
               <div class="field align-end">
-                <button type="button" class="primary-btn full-width" [disabled]="!canEdit || workingTreeLocked || !mergeReady" (click)="executeMerge()">
+                <button type="button" class="primary-btn full-width" [disabled]="repositoryWriteDisabled || !mergeReady" (click)="executeMerge()">
                   Confirm Merge
                 </button>
               </div>
@@ -744,7 +723,7 @@
               <option value="EQ / Filter">EQ / Filter</option>
               <option value="Reverb / Delay">Reverb / Delay</option>
             </select>
-            <button type="button" class="primary-btn" [disabled]="!canEdit || workingTreeLocked" (click)="addPluginEntry()">{{ editingPluginId ? 'Save Plugin' : 'Add Plugin' }}</button>
+            <button type="button" class="primary-btn" [disabled]="repositoryWriteDisabled" (click)="addPluginEntry()">{{ editingPluginId ? 'Save Plugin' : 'Add Plugin' }}</button>
           </div>
 
           <div class="table-wrap top-gap">
@@ -765,7 +744,7 @@
                   <td>{{ p.manufacturer }}</td>
                   <td><span class="badge">{{ p.pluginType }}</span></td>
                   <td>
-                    <button type="button" class="ghost-btn btn-sm" [disabled]="!canEdit || workingTreeLocked" (click)="editPlugin(p)">Edit</button>
+                    <button type="button" class="ghost-btn btn-sm" [disabled]="repositoryWriteDisabled" (click)="editPlugin(p)">Edit</button>
                     <button
                       type="button"
                       class="ghost-btn btn-sm"
@@ -799,7 +778,7 @@
               <option value="Viewer">Viewer</option>
 
             </select>
-            <button type="button" class="primary-btn" [disabled]="!isOwner" (click)="addCollaboratorEntry()">
+            <button type="button" class="primary-btn" [disabled]="user.authenticated && !isOwner" (click)="addCollaboratorEntry()">
               Add Collaborator
             </button>
           </div>
@@ -869,7 +848,7 @@
                 placeholder="Share mix notes, arrangement details, or collaboration credits..."
               ></textarea>
             </label>
-            <button type="button" class="primary-btn" [disabled]="!canEdit" (click)="publishSelectedVersion()">
+            <button type="button" class="primary-btn" [disabled]="user.authenticated && !canEdit" (click)="publishSelectedVersion()">
               Publish to Explore Feed
             </button>
           </div>
@@ -879,7 +858,7 @@
   </main>
 
   <!-- PROFILE & ACCOUNT VIEW -->
-  <main *ngIf="activeTab === 'profile'" class="content-container">
+  <main *ngIf="activeTab === 'profile' && user.authenticated" class="content-container">
     <div class="two-col">
       <section class="card">
         <div class="section-head">
