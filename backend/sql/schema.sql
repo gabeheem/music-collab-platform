@@ -1,5 +1,5 @@
 -- GitMusic Supabase PostgreSQL Schema
--- Run this first in the Supabase SQL Editor before storage_and_policies.sql and seed.sql
+-- Run storage_and_policies.sql after this script.
 
 begin;
 
@@ -139,6 +139,17 @@ create table if not exists public.track_comments (
 );
 
 -- Helpful indexes for common lookups
+-- Upgrade earlier GitMusic installs without resetting data.
+alter table public.repositories add column if not exists revision integer not null default 0;
+alter table public.repositories add column if not exists pending_owner_id text references public.users(id) on delete set null;
+alter table public.commits add column if not exists plugin_state jsonb;
+alter table public.commits add column if not exists project_state jsonb not null default '[]'::jsonb;
+alter table public.commits alter column plugin_state set default '[]'::jsonb;
+alter table public.repository_files add column if not exists category text not null default 'DAW Project';
+alter table public.repository_files add column if not exists version integer not null default 1;
+alter table public.published_tracks add column if not exists audio_file_name text;
+alter table public.published_tracks add column if not exists musical_key text not null default '';
+
 create index if not exists idx_repositories_owner on public.repositories(owner_id);
 create index if not exists idx_branches_repo on public.branches(repository_id);
 create index if not exists idx_commits_repo on public.commits(repository_id);

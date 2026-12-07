@@ -172,6 +172,22 @@ export function createApp(frontendUrl = process.env.FRONTEND_URL ?? 'http://loca
 
   app.use(authenticate);
 
+  // One backend instance owns writes. Hold the lock through the upload and save.
+  const repositoryWrites = new Set();
+  app.use('/api/repositories/:id', (req, res, next) => {
+    if (!useSupabaseDb || !['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)
+        || (req.path === '/merge' && req.body?.preview === true)) return next();
+    const id = req.params.id;
+    if (repositoryWrites.has(id)) {
+      return res.status(409).json({ error: 'Another change is saving. Refresh and try again.' });
+    }
+    repositoryWrites.add(id);
+    const release = () => repositoryWrites.delete(id);
+    res.once('finish', release);
+    res.once('close', () => { if (!res.writableFinished) release(); });
+    next();
+  });
+
   // Repository revisions reject stale tabs; pending work belongs to its author.
   app.use('/api/repositories/:id', async (req, res, next) => {
     if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) return next();
@@ -285,7 +301,7 @@ export function createApp(frontendUrl = process.env.FRONTEND_URL ?? 'http://loca
   });
 
   app.get('/api/health', (_req, res) => {
-    res.json({ status: 'ok', authMode: supabase ? 'supabase' : 'local-persistent' });
+    res.json({ status: 'ok', authMode: supabase ? 'supabase' : 'local-persistent', storageMode: useSupabaseDb ? 'supabase' : 'local' });
   });
 
   // --- FR 1.1 - 1.3: Account & Profile Management ---
@@ -765,6 +781,7 @@ export function createApp(frontendUrl = process.env.FRONTEND_URL ?? 'http://loca
 
       if (useSupabaseDb) {
         const plugins = await dbStore.addPlugin(repo.id, plugin);
+        repo.plugins = plugins;
         await persistRepo(repo, req);
         return res.status(201).json({ message: 'Plugin added.', plugins });
       }
@@ -797,6 +814,7 @@ export function createApp(frontendUrl = process.env.FRONTEND_URL ?? 'http://loca
           manufacturer: typeof manufacturer === 'string' ? manufacturer.trim() : undefined,
           type: type || undefined
         });
+        repo.plugins = plugins;
         await persistRepo(repo, req);
         return res.json({ message: 'Plugin updated.', plugins });
       }
@@ -825,6 +843,7 @@ export function createApp(frontendUrl = process.env.FRONTEND_URL ?? 'http://loca
 
       if (useSupabaseDb && typeof dbStore.deletePlugin === 'function') {
         const plugins = await dbStore.deletePlugin(repo.id, req.params.pluginId);
+        repo.plugins = plugins;
         await persistRepo(repo, req);
         return res.json({ message: 'Plugin removed.', plugins });
       }
@@ -932,7 +951,7 @@ export function createApp(frontendUrl = process.env.FRONTEND_URL ?? 'http://loca
 
           let storagePath = null;
           if (useSupabaseDb) {
-            storagePath = `${repo.id}/${relativeFolder}/${Date.now()}-${file.originalname}`;
+            storagePath = `${repo.id}/${relativeFolder}/${crypto.randomUUID()}-${file.originalname}`;
             await dbStore.uploadToBucket(storagePath, fileBuffer, file.mimetype);
           }
 
@@ -951,7 +970,7 @@ export function createApp(frontendUrl = process.env.FRONTEND_URL ?? 'http://loca
           };
 
           if (useSupabaseDb) {
-            await dbStore.upsertStagedFile(repo.id, entry);
+            repo.stagedFiles = await dbStore.upsertStagedFile(repo.id, entry);
           } else {
             const existingIdx = repo.stagedFiles.findIndex((f) => f.location === relLocation);
             if (existingIdx >= 0) {
@@ -1121,6 +1140,7 @@ export function createApp(frontendUrl = process.env.FRONTEND_URL ?? 'http://loca
 
       if (useSupabaseDb) {
         await dbStore.replaceStagedWithSnapshot(repo.id, restoredFiles);
+        await dbStore.replacePlugins(repo.id, restoredPlugins);
         const updatedRepo = await dbStore.createCommitFromStaged(
           repo.id,
           branch.name,
@@ -1251,6 +1271,7 @@ export function createApp(frontendUrl = process.env.FRONTEND_URL ?? 'http://loca
       const snapshot = JSON.parse(JSON.stringify(startCommit.projectState));
 
       if (useSupabaseDb) {
+        if (startCommit.pluginState) await dbStore.replacePlugins(repo.id, startCommit.pluginState);
         const updatedRepo = await dbStore.createBranch(
           repo.id,
           {
@@ -1319,6 +1340,7 @@ export function createApp(frontendUrl = process.env.FRONTEND_URL ?? 'http://loca
       const snapshot = headCommit ? JSON.parse(JSON.stringify(headCommit.projectState)) : [];
 
       if (useSupabaseDb) {
+        if (headCommit?.pluginState) await dbStore.replacePlugins(repo.id, headCommit.pluginState);
         const updatedRepo = await dbStore.checkoutBranch(repo.id, branch.name, snapshot);
         await persistRepo(updatedRepo, req);
         return res.json({
@@ -1356,6 +1378,11 @@ export function createApp(frontendUrl = process.env.FRONTEND_URL ?? 'http://loca
       }
 
       const { sourceBranchName, destinationBranchName, preview = false } = req.body ?? {};
+      if (hasUncommittedFiles(repo)) {
+        return res.status(409).json({
+          error: 'Commit uploaded changes before changing branches or merging. Restore a saved version to discard them explicitly.'
+        });
+      }
       const sourceBranch = repo.branches.find((b) => b.name === sourceBranchName);
       const destBranch = repo.branches.find((b) => b.name === destinationBranchName);
       if (!sourceBranch || !destBranch || sourceBranch.name === destBranch.name) {
@@ -1373,12 +1400,6 @@ export function createApp(frontendUrl = process.env.FRONTEND_URL ?? 'http://loca
         });
       }
 
-      if (hasUncommittedFiles(repo)) {
-        return res.status(409).json({
-          error:
-            'Commit uploaded changes before changing branches or merging. Restore a saved version to discard them explicitly.'
-        });
-      }
       if (!req.body.previewToken || req.body.previewToken !== plan.previewToken) {
         return res.status(409).json({
           error: 'Merge preview is missing or stale. Preview these branches again before confirming.'
@@ -1405,7 +1426,7 @@ export function createApp(frontendUrl = process.env.FRONTEND_URL ?? 'http://loca
       };
 
       if (useSupabaseDb) {
-        await dbStore.replaceStagedWithSnapshot(repo.id, mergedFiles);
+        await dbStore.replacePlugins(repo.id, mergeCommit.pluginState);
         await dbStore.checkoutBranch(repo.id, destBranch.name, mergedFiles);
         const updatedRepo = await dbStore.createCommitFromStaged(
           repo.id,
@@ -1437,11 +1458,11 @@ export function createApp(frontendUrl = process.env.FRONTEND_URL ?? 'http://loca
   });
 
   // FR 4.2: Pull Project (Download manifest & files bundle)
-  app.get('/api/repositories/:id/pull', requireAuth, async (req, res) => {
+  app.get('/api/repositories/:id/pull', async (req, res) => {
     try {
       const repo = await findRepo(req.params.id);
       if (!repo) return res.status(404).json({ error: 'Repository not found.' });
-      const role = getRepoRole(repo, req.user.id);
+      const role = getRepoRole(repo, req.user?.id);
       if (repo.visibility === 'private' && !role) {
         return res.status(403).json({ error: 'Access denied to pull private repository.' });
       }

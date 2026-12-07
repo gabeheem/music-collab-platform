@@ -18,6 +18,8 @@ function mapFile(row) {
   return {
     id: row.id,
     name: row.name,
+    category: row.category,
+    version: row.version,
     type: row.type,
     size: Number(row.size ?? 0),
     location: row.location,
@@ -34,6 +36,56 @@ export class SupabaseStore {
       auth: { persistSession: false, autoRefreshToken: false }
     });
     this.bucket = BUCKET_NAME;
+  }
+
+  async deleteSession(token) {
+    const { error } = await this.client.from('sessions').delete().eq('token', token);
+    if (error) throw error;
+  }
+
+  async saveRepository(repo) {
+    const { error } = await this.client.from('repositories')
+      .update({ revision: repo.revision, pending_owner_id: repo.pendingOwnerId ?? null })
+      .eq('id', repo.id);
+    if (error) throw error;
+  }
+
+  async updateCollaboratorRole(repoId, userId, role) {
+    const { error } = await this.client.from('collaborators').update({ role })
+      .eq('repository_id', repoId).eq('user_id', userId);
+    if (error) throw error;
+  }
+
+  async removeCollaborator(repoId, userId) {
+    const { error } = await this.client.from('collaborators').delete()
+      .eq('repository_id', repoId).eq('user_id', userId);
+    if (error) throw error;
+  }
+
+  async deletePlugin(repoId, pluginId) {
+    const { error } = await this.client.from('plugins').delete()
+      .eq('repository_id', repoId).eq('id', pluginId);
+    if (error) throw error;
+    return (await this.getRepositoryById(repoId)).plugins;
+  }
+
+  async replacePlugins(repoId, plugins) {
+    const { data: existing, error } = await this.client.from('plugins')
+      .select('id').eq('repository_id', repoId);
+    if (error) throw error;
+    if (plugins.length) {
+      const { error: writeError } = await this.client.from('plugins').upsert(
+        plugins.map(({ id, name, version, manufacturer, type }) =>
+          ({ id, repository_id: repoId, name, version, manufacturer, type }))
+      );
+      if (writeError) throw writeError;
+    }
+    const removed = existing.filter(row => !plugins.some(plugin => plugin.id === row.id));
+    if (removed.length) {
+      const { error: deleteError } = await this.client.from('plugins').delete()
+        .eq('repository_id', repoId).in('id', removed.map(row => row.id));
+      if (deleteError) throw deleteError;
+    }
   }
 
   async findUserByEmail(email) {
@@ -156,7 +208,7 @@ export class SupabaseStore {
     const [collabsRes, pluginsRes, branchesRes, commitsRes, filesRes] = await Promise.all([
       this.client
         .from('collaborators')
-        .select('*')
+        .select('*, users(username)')
         .eq('repository_id', repoId)
         .order('date_added', { ascending: true }),
       this.client
@@ -184,10 +236,6 @@ export class SupabaseStore {
       if (res.error) throw res.error;
     }
 
-    const allFiles = (filesRes.data ?? []).map(mapFile);
-    const stagedFiles = allFiles.filter((f) => f._commitId === null);
-
-    // Re-query with commit_id preserved for grouping
     const rawFiles = filesRes.data ?? [];
     const staged = rawFiles.filter((r) => r.commit_id === null).map(mapFile);
     const filesByCommit = new Map();
@@ -207,10 +255,12 @@ export class SupabaseStore {
       creationDate: repoRow.creation_date,
       visibility: repoRow.visibility,
       activeBranch: repoRow.active_branch,
+      revision: repoRow.revision,
+      pendingOwnerId: repoRow.pending_owner_id,
       stagedFiles: staged,
       collaborators: (collabsRes.data ?? []).map((c) => ({
         userId: c.user_id,
-        username: c.username ?? '',
+        username: c.users?.username ?? '',
         role: c.role,
         dateAdded: c.date_added
       })),
@@ -237,7 +287,8 @@ export class SupabaseStore {
         date: c.date,
         previousCommitId: c.previous_commit_id,
         secondParentCommitId: c.second_parent_commit_id,
-        projectState: filesByCommit.get(c.id) ?? []
+        pluginState: c.plugin_state ?? undefined,
+        projectState: c.project_state?.length ? c.project_state : filesByCommit.get(c.id) ?? []
       }))
     };
   }
@@ -392,6 +443,8 @@ export class SupabaseStore {
       repository_id: repoId,
       commit_id: null,
       name: fileEntry.name,
+      category: fileEntry.category,
+      version: fileEntry.version,
       type: fileEntry.type,
       size: fileEntry.size,
       location: fileEntry.location,
@@ -420,7 +473,9 @@ export class SupabaseStore {
       author_name: commitMeta.authorName,
       date: commitMeta.date,
       previous_commit_id: commitMeta.previousCommitId,
-      second_parent_commit_id: commitMeta.secondParentCommitId
+      second_parent_commit_id: commitMeta.secondParentCommitId,
+      plugin_state: commitMeta.pluginState ?? [],
+      project_state: stagedFiles
     });
     if (commitErr) throw commitErr;
 
@@ -430,6 +485,8 @@ export class SupabaseStore {
         repository_id: repoId,
         commit_id: commitMeta.id,
         name: f.name,
+        category: f.category,
+        version: f.version,
         type: f.type,
         size: f.size,
         location: f.location,
@@ -466,6 +523,8 @@ export class SupabaseStore {
         repository_id: repoId,
         commit_id: null,
         name: f.name,
+        category: f.category,
+        version: f.version,
         type: f.type,
         size: f.size,
         location: f.location,
@@ -538,6 +597,8 @@ export class SupabaseStore {
       genre: t.genre,
       bpm: t.bpm,
       audioUrl: t.audio_url,
+      audioFileName: t.audio_file_name ?? null,
+      musicalKey: t.musical_key ?? '',
       storageFilename: t.storage_filename ?? null,
       storagePath: t.storage_path ?? null,
       sourceCommitId: t.source_commit_id,
@@ -571,9 +632,11 @@ export class SupabaseStore {
       description: track.description,
       genre: track.genre,
       bpm: track.bpm,
+      musical_key: track.musicalKey ?? '',
       audio_url: track.audioUrl,
       storage_filename: track.storageFilename ?? null,
       storage_path: track.storagePath ?? null,
+      audio_file_name: track.audioFileName ?? null,
       source_commit_id: track.sourceCommitId,
       publication_date: track.publicationDate
     });
