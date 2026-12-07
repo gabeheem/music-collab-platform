@@ -135,6 +135,7 @@ export class App implements OnInit, OnDestroy {
       if (!this.user.authenticated) this.syncProfileForm();
     } finally {
       if (previousRepoId !== this.selectedRepo.id) {
+        this.stopFilePreview();
         this.commitMessage = '';
         this.uploadFiles = [];
         if (this.fileInput) this.fileInput.value = '';
@@ -436,8 +437,13 @@ export class App implements OnInit, OnDestroy {
   }
 
   private audio: HTMLAudioElement | null = null;
+  private previewAudio: HTMLAudioElement | null = null;
+  private previewUrl: string | null = null;
+  readonly previewFileId = signal('');
+  readonly previewLoading = signal(false);
 
   ngOnDestroy(): void {
+    this.stopFilePreview();
     if (isPlatformBrowser(this.platformId))
       window.removeEventListener('storage', this.onSessionStorage);
     this.stopPlaybackTimer();
@@ -447,6 +453,7 @@ export class App implements OnInit, OnDestroy {
 
   setTab(tab: ActiveTab): void {
     if (tab === 'profile' && !this.requireAccount('Sign in to view and edit your profile.')) return;
+    if (tab !== this.activeTab) this.stopFilePreview();
     this.navigationOpen = false;
     this.activeTab = tab;
     if (tab === 'profile') {
@@ -461,6 +468,7 @@ export class App implements OnInit, OnDestroy {
   }
 
   setRepoSubTab(subTab: RepoSubTab): void {
+    if (subTab !== this.repoSubTab) this.stopFilePreview();
     this.repoSubTab = subTab;
     this.syncRepoSelections(this.store.getSelectedRepository());
   }
@@ -549,6 +557,7 @@ export class App implements OnInit, OnDestroy {
   }
 
   togglePlay(track: PublishedTrack): void {
+    this.stopFilePreview();
     if (this.playingTrackId === track.id) {
       this.audio?.pause();
       this.playingTrackId = null;
@@ -623,6 +632,7 @@ export class App implements OnInit, OnDestroy {
 
   startRepositoryCreation(): void {
     if (this.requireAccount('Sign in or create an account to create a repository.')) {
+      this.stopFilePreview();
       this.creatingRepository = true;
     }
   }
@@ -668,6 +678,54 @@ export class App implements OnInit, OnDestroy {
         file,
       ),
     );
+  }
+
+  canPreviewFile(file: ProjectFileEntry): boolean {
+    return /\.(wav|mp3|flac|ogg|aiff|m4a)$/i.test(file.name);
+  }
+
+  toggleFilePreview(file: ProjectFileEntry): void {
+    if (this.busy()) return;
+    const wasSelected = this.previewFileId() === file.id;
+    this.stopFilePreview();
+    if (wasSelected || !this.canPreviewFile(file)) return;
+
+    this.audio?.pause();
+    this.playingTrackId = null;
+    this.stopPlaybackTimer();
+    const repositoryId = this.selectedRepo.id;
+    this.previewFileId.set(file.id);
+    this.previewLoading.set(true);
+    void this.perform(async (): Promise<FeedbackBanner | void> => {
+      try {
+        const blob = await this.store.readRepositoryFile(repositoryId, file.id);
+        if (this.previewFileId() !== file.id || this.selectedRepo.id !== repositoryId) return;
+        this.previewUrl = URL.createObjectURL(blob);
+        const audio = new Audio(this.previewUrl);
+        this.previewAudio = audio;
+        audio.addEventListener('ended', () => {
+          if (this.previewAudio === audio) this.stopFilePreview();
+        }, { once: true });
+        await audio.play();
+        if (this.previewAudio === audio) this.previewLoading.set(false);
+      } catch (error) {
+        if (this.previewFileId() !== file.id) return;
+        this.stopFilePreview();
+        return {
+          type: 'error',
+          message: `Could not preview ${file.name}. ${error instanceof Error ? error.message : 'Try downloading the file instead.'}`,
+        };
+      }
+    });
+  }
+
+  private stopFilePreview(): void {
+    this.previewAudio?.pause();
+    this.previewAudio = null;
+    if (this.previewUrl) URL.revokeObjectURL(this.previewUrl);
+    this.previewUrl = null;
+    this.previewFileId.set('');
+    this.previewLoading.set(false);
   }
 
   toggleStage(fileId: string): void {
@@ -788,6 +846,7 @@ export class App implements OnInit, OnDestroy {
   }
 
   toggleAuth(): void {
+    this.stopFilePreview();
     void this.perform(async () => {
       const result = await this.store.logout();
       this.creatingRepository = false;
