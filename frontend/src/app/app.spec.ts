@@ -8,8 +8,13 @@ describe('Guest browsing and primary navigation', () => {
   const user = {id:'user-1',username:'Producer',email:'producer@example.com',profileDescription:'',dateJoined:'2026-12-01'};
   const repository = {id:'repo-public',name:'Public session',visibility:'public',ownerId:user.id,description:'Public project',creationDate:'2026-12-01',activeBranch:'main',revision:0,stagedFiles:[],plugins:[],collaborators:[{userId:user.id,username:user.username,role:'owner',dateAdded:'2026-12-01'}],branches:[{name:'main',latestCommitId:'commit-1',creatorId:user.id,creationDate:'2026-12-01'}],commits:[{id:'commit-1',branch:'main',message:'Initial',authorName:user.username,date:'2026-12-01',previousCommitId:null,secondParentCommitId:null,projectState:[],pluginState:[]}]};
   const track = {id:'track-public',title:'Public mix',artistName:user.username,repositoryName:repository.name,sourceCommitId:'commit-1',audioUrl:'/api/tracks/track-public/stream',genre:'Electronic',bpm:120,description:'',publicationDate:'2026-12-01',likes:[],comments:[]};
+  const outsideRepo = {...repository, id: 'repo-outside', name: 'Another producer’s session', ownerId: 'another-user',
+    collaborators: [{userId:'another-user', username:'Another producer', role:'owner', dateAdded:'2026-12-01'}]};
+  const privateRepo = {...repository, id: 'repo-private', name: 'Private session', visibility: 'private'};
   const request = vi.fn(async (path:string) => {
-    if (path === '/repositories') return {repositories:[repository]};
+    if (path === '/repositories') return {repositories:api.token ? [repository, outsideRepo, privateRepo] : [repository, outsideRepo]};
+    if (path === '/repositories/' + outsideRepo.id) return {repository:outsideRepo};
+    if (path === '/repositories/' + repository.id) return {repository};
     if (path === '/tracks') return {tracks:[track]};
     if (path === '/auth/login') return {token:'real-server-session',user,message:'Signed in'};
     if (path === '/users/me') return {user};
@@ -81,6 +86,63 @@ describe('Guest browsing and primary navigation', () => {
     expect(app.user.authenticated).toBe(false); expect(api.token).toBe('');
   });
 
+  it('replaces the selected workspace with the creation form and restores it on cancel', async () => {
+    const app = fixture.componentInstance;
+    app.loginUsername = user.email;
+    app.loginPassword = 'TestPassword123!';
+    app.submitStartupLogin();
+    await vi.waitFor(() => {
+      expect(app.busy()).toBe(false);
+      expect(app.user.authenticated).toBe(true);
+      expect(app.selectedRepo.id).toBe(repository.id);
+    });
+    button('Repositories').click();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.repo-main h1').textContent).toContain(repository.name);
+
+    button('New Repository').click();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.repo-main')).toBeNull();
+    expect(fixture.nativeElement.querySelector('#repo-create-title')).not.toBeNull();
+    expect(app.selectedRepo.id).toBe(repository.id);
+
+    button('Cancel').click();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('#repo-create-title')).toBeNull();
+    expect(fixture.nativeElement.querySelector('.repo-main h1').textContent).toContain(repository.name);
+  });
+
+  it('keeps unrelated public repositories in Explore and removes password inputs from the profile', async () => {
+    const app = fixture.componentInstance;
+    app.loginUsername = user.email;
+    app.loginPassword = 'TestPassword123!';
+    app.submitStartupLogin();
+    await vi.waitFor(() => expect(app.user.authenticated).toBe(true));
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const publicProjects: HTMLElement = fixture.nativeElement.querySelector('[aria-labelledby="public-repositories-title"]');
+    expect(publicProjects.textContent).toContain(outsideRepo.name);
+    expect(publicProjects.textContent).not.toContain(privateRepo.name);
+    publicProjects.querySelectorAll('button')[1].click();
+    await vi.waitFor(() => expect(app.activeTab).toBe('public-repository'));
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.repo-main h1').textContent).toContain(outsideRepo.name);
+    expect(fixture.nativeElement.querySelector('.repo-sidebar')).toBeNull();
+
+    button('Repositories').click();
+    await vi.waitFor(() => expect(app.busy()).toBe(false));
+    fixture.detectChanges();
+    const sidebar = fixture.nativeElement.querySelector('.repo-sidebar');
+    expect(sidebar.textContent).toContain(repository.name);
+    expect(sidebar.textContent).toContain(privateRepo.name);
+    expect(sidebar.textContent).not.toContain(outsideRepo.name);
+    const profile: HTMLButtonElement = fixture.nativeElement.querySelector('.profile-link');
+    profile.click();
+    fixture.detectChanges();
+    expect(button('Sign Out')).toBeDefined();
+    expect(fixture.nativeElement.querySelector('input[type="password"]')).toBeNull();
+  });
+
   it('prevents guest profile access and supports Escape/outside-click dismissal of navigation', async () => {
     const app=fixture.componentInstance;
     button('Continue as guest').click(); await fixture.whenStable();
@@ -94,5 +156,25 @@ describe('Guest browsing and primary navigation', () => {
     app.setTab('profile');
     expect(app.activeTab).toBe('explore'); expect(app.authPromptMessage).toContain('profile');
     expect(fixture.nativeElement.querySelector('.topbar-right .header-register')).not.toBeNull();
+  });
+
+  it('shows all public projects in Explore and an empty workspace for guests', async () => {
+    button('Continue as guest').click();
+    fixture.detectChanges();
+    const projects = fixture.nativeElement.querySelector('[aria-labelledby="public-repositories-title"]');
+    expect(projects.textContent).toContain(repository.name);
+    expect(projects.textContent).toContain(outsideRepo.name);
+    expect(projects.textContent).not.toContain(privateRepo.name);
+    expect(button('Open Repository Studio')).toBeUndefined();
+
+    button('Repositories').click();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.repo-sidebar')).toBeNull();
+    expect(fixture.nativeElement.querySelector('.repo-main')).toBeNull();
+    expect(button('New Repository')).toBeUndefined();
+
+    button('Browse public repositories').click();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('[aria-labelledby="public-repositories-title"]')).not.toBeNull();
   });
 });

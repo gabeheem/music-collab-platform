@@ -1,4 +1,4 @@
-export type ActiveTab = 'explore' | 'repositories' | 'profile';
+export type ActiveTab = 'explore' | 'repositories' | 'public-repository' | 'profile';
 
 export type RepoSubTab =
   | 'files'
