@@ -157,4 +157,24 @@ describe('Guest browsing and primary navigation', () => {
     expect(app.activeTab).toBe('explore'); expect(app.authPromptMessage).toContain('profile');
     expect(fixture.nativeElement.querySelector('.topbar-right .header-register')).not.toBeNull();
   });
+
+  it('shows all public projects in Explore and an empty workspace for guests', async () => {
+    button('Continue as guest').click();
+    fixture.detectChanges();
+    const projects = fixture.nativeElement.querySelector('[aria-labelledby="public-repositories-title"]');
+    expect(projects.textContent).toContain(repository.name);
+    expect(projects.textContent).toContain(outsideRepo.name);
+    expect(projects.textContent).not.toContain(privateRepo.name);
+    expect(button('Open Repository Studio')).toBeUndefined();
+
+    button('Repositories').click();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.repo-sidebar')).toBeNull();
+    expect(fixture.nativeElement.querySelector('.repo-main')).toBeNull();
+    expect(button('New Repository')).toBeUndefined();
+
+    button('Browse public repositories').click();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('[aria-labelledby="public-repositories-title"]')).not.toBeNull();
+  });
 });

@@ -111,7 +111,7 @@
           jump straight into session workspaces.
         </p>
       </div>
-      <div class="hero-actions">
+      <div *ngIf="user.authenticated" class="hero-actions">
         <button type="button" class="primary-btn" (click)="setTab('repositories')">
           Open Repository Studio
         </button>
@@ -240,8 +240,8 @@
 
   <!-- REPOSITORIES VIEW -->
   <main *ngIf="activeTab === 'repositories' || activeTab === 'public-repository'" class="content-container">
-    <div [class.repo-layout]="activeTab === 'repositories'">
-      <aside *ngIf="activeTab === 'repositories'" class="repo-sidebar">
+    <div [class.repo-layout]="activeTab === 'repositories' && user.authenticated">
+      <aside *ngIf="activeTab === 'repositories' && user.authenticated" class="repo-sidebar">
         <div class="card">
           <div class="section-head">
             <h2>Your Repositories</h2>
@@ -273,7 +273,7 @@
         </button>
       </aside>
 
-      <section *ngIf="creatingRepository" class="card repo-create" aria-labelledby="repo-create-title">
+      <section *ngIf="activeTab === 'repositories' && user.authenticated && creatingRepository" class="card repo-create" aria-labelledby="repo-create-title">
           <h2 id="repo-create-title">New Music Repository</h2>
           <form class="stack-form" (ngSubmit)="createRepository()">
             <label class="field">
@@ -329,8 +329,12 @@
 
       <button *ngIf="activeTab === 'public-repository'" type="button" class="secondary-btn"
         (click)="setTab('explore')">Back to Explore</button>
-      <p *ngIf="activeTab === 'repositories' && !creatingRepository && !workspaceRepositories.length" class="card">
-        {{ user.authenticated ? 'Your repositories and invitations will appear here.' : 'Sign in to see your repositories, or browse public projects in Explore.' }}
+      <section *ngIf="activeTab === 'repositories' && !user.authenticated" class="card">
+        <p>Sign in to see your repositories.</p>
+        <button type="button" class="secondary-btn" (click)="setTab('explore')">Browse public repositories</button>
+      </section>
+      <p *ngIf="activeTab === 'repositories' && user.authenticated && !creatingRepository && !workspaceRepositories.length" class="card">
+        Your repositories and invitations will appear here.
       </p>
       <section class="repo-main" *ngIf="showRepositoryWorkspace">
         <div class="card repo-banner">
