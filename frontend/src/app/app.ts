@@ -43,6 +43,7 @@ export class App implements OnInit, OnDestroy {
     this.navigationOpen = false;
   }
   continueAsGuest(): void {
+    this.creatingRepository = false;
     this.guestBrowsing = true;
     if (typeof localStorage !== 'undefined') localStorage.setItem('gitmusic_guest_mode', 'true');
     this.authPromptOpen = false;
@@ -436,6 +437,7 @@ export class App implements OnInit, OnDestroy {
   onSelectRepository(repoId: string): void {
     void this.perform(async () => {
       await this.store.selectRepository(repoId);
+      this.creatingRepository = false;
       this.comparisonRows = [];
       this.mergePreviewText = '';
       this.mergePreviewKey = '';
@@ -586,6 +588,14 @@ export class App implements OnInit, OnDestroy {
     });
   }
 
+  creatingRepository = false;
+
+  startRepositoryCreation(): void {
+    if (this.requireAccount('Sign in or create an account to create a repository.')) {
+      this.creatingRepository = true;
+    }
+  }
+
   createRepository(): void {
     void this.performProtected(async () => {
       const result = await this.store.createRepository({
@@ -598,6 +608,8 @@ export class App implements OnInit, OnDestroy {
       });
       this.newRepoName = '';
       this.newRepoDescription = '';
+      this.creatingRepository = false;
+      this.repoSubTab = 'files';
       this.publishTitle = '';
       this.syncRepoSelections(this.selectedRepo);
       return result;
@@ -749,6 +761,7 @@ export class App implements OnInit, OnDestroy {
       const result = this.user.authenticated
         ? await this.store.logout()
         : await this.store.authenticate(this.loginEmail, this.loginPassword);
+      this.creatingRepository = false;
       this.loginPassword = '';
       this.syncProfileForm();
       return result;

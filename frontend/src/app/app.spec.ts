@@ -81,6 +81,32 @@ describe('Guest browsing and primary navigation', () => {
     expect(app.user.authenticated).toBe(false); expect(api.token).toBe('');
   });
 
+  it('replaces the selected workspace with the creation form and restores it on cancel', async () => {
+    const app = fixture.componentInstance;
+    app.loginUsername = user.email;
+    app.loginPassword = 'TestPassword123!';
+    app.submitStartupLogin();
+    await vi.waitFor(() => {
+      expect(app.busy()).toBe(false);
+      expect(app.user.authenticated).toBe(true);
+      expect(app.selectedRepo.id).toBe(repository.id);
+    });
+    button('Repositories').click();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.repo-main h1').textContent).toContain(repository.name);
+
+    button('New Repository').click();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.repo-main')).toBeNull();
+    expect(fixture.nativeElement.querySelector('#repo-create-title')).not.toBeNull();
+    expect(app.selectedRepo.id).toBe(repository.id);
+
+    button('Cancel').click();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('#repo-create-title')).toBeNull();
+    expect(fixture.nativeElement.querySelector('.repo-main h1').textContent).toContain(repository.name);
+  });
+
   it('prevents guest profile access and supports Escape/outside-click dismissal of navigation', async () => {
     const app=fixture.componentInstance;
     button('Continue as guest').click(); await fixture.whenStable();

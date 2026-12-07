@@ -237,7 +237,8 @@
               *ngFor="let repo of repositories"
               type="button"
               class="repo-item"
-              [class.selected]="repo.id === selectedRepo.id"
+              [class.selected]="!creatingRepository && repo.id === selectedRepo.id"
+              [disabled]="busy()"
               (click)="onSelectRepository(repo.id)"
             >
               <div class="repo-item-top">
@@ -251,35 +252,43 @@
           </div>
         </div>
 
-        <div class="card">
-          <h3>New Music Repository</h3>
-          <div class="stack-form">
+        <button *ngIf="!creatingRepository" type="button" class="primary-btn full-width"
+          [disabled]="busy()" (click)="startRepositoryCreation()">
+          New Repository
+        </button>
+      </aside>
+
+      <section *ngIf="creatingRepository" class="card repo-create" aria-labelledby="repo-create-title">
+          <h2 id="repo-create-title">New Music Repository</h2>
+          <form class="stack-form" (ngSubmit)="createRepository()">
             <label class="field">
               <span>Repository Name</span>
               <input
                 type="text"
                 class="input"
                 [(ngModel)]="newRepoName"
+                name="repositoryName"
+                required
                 placeholder="e.g., synth-demo-v1"
               />
             </label>
             <label class="field">
               <span>DAW / Project Type</span>
-              <input type="text" class="input" [(ngModel)]="newRepoDaw" />
+              <input type="text" class="input" name="daw" [(ngModel)]="newRepoDaw" />
             </label>
             <div class="two-col">
               <label class="field">
                 <span>BPM</span>
-                <input type="number" class="input" [(ngModel)]="newRepoBpm" min="40" max="240" />
+                <input type="number" class="input" name="bpm" [(ngModel)]="newRepoBpm" min="40" max="240" />
               </label>
               <label class="field">
                 <span>Key</span>
-                <input type="text" class="input" [(ngModel)]="newRepoKey" />
+                <input type="text" class="input" name="musicalKey" [(ngModel)]="newRepoKey" />
               </label>
             </div>
             <label class="field">
               <span>Visibility</span>
-              <select class="input" [(ngModel)]="newRepoVisibility">
+              <select class="input" name="visibility" [(ngModel)]="newRepoVisibility">
                 <option value="public">public</option>
                 <option value="private">private</option>
               </select>
@@ -290,18 +299,21 @@
                 rows="2"
                 class="input"
                 [(ngModel)]="newRepoDescription"
+                name="description"
                 placeholder="Arrangement notes, stems, or session goals..."
               ></textarea>
             </label>
-            <button type="button" class="primary-btn full-width" (click)="createRepository()">
-              Create Repository
-            </button>
-          </div>
-        </div>
-      </aside>
+            <div class="two-col">
+              <button type="button" class="secondary-btn" [disabled]="busy()" (click)="creatingRepository = false">Cancel</button>
+              <button type="submit" class="primary-btn" [disabled]="busy() || !newRepoName.trim()">
+                {{ busy() ? 'Creating…' : 'Create Repository' }}
+              </button>
+            </div>
+          </form>
+      </section>
 
-      <p *ngIf="!selectedRepo.id" class="card">No repositories available. Create your first project.</p>
-      <section class="repo-main" *ngIf="selectedRepo.id">
+      <p *ngIf="!creatingRepository && !selectedRepo.id" class="card">No repositories available. Create your first project.</p>
+      <section class="repo-main" *ngIf="!creatingRepository && selectedRepo.id">
         <div class="card repo-banner">
           <div>
             <div class="badge-row">
