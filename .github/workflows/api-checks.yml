@@ -5,6 +5,7 @@ on:
       - integration/api-checks
       - integration/frontend-api
       - maintenance/non-supabase-fixes
+      - feature/guest-navigation
       - main
   pull_request:
     branches:
