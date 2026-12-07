@@ -104,6 +104,14 @@ describe('API-backed workspace', () => {
     );
   });
 
+  it('previews the working file by its server ID using the existing binary download endpoint', async () => {
+    const { store, request } = setup();
+    await store.readRepositoryFile(repository.id, changed.id);
+    expect(request).toHaveBeenCalledWith(
+      '/repositories/server-repo/pull?fileId=new-file&workingTree=true', 'GET', undefined, true,
+    );
+  });
+
   it('submits selected server file IDs and does not invent success on errors', async () => {
     const { store, request } = setup();
     await store.initialize();

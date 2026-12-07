@@ -20,8 +20,9 @@
   border-bottom: 1px solid var(--border-subtle);
 }
 .header-brand { display: inline-flex; align-items: center; gap: 10px; padding: 0; border: 0; background: none; white-space: nowrap; }
-.brand-logo { width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; font-size: 1.15rem; font-weight: 700; color: #06101c; background: linear-gradient(135deg, var(--accent-primary), var(--accent-secondary)); }
-.header-brand .brand-logo { width: 32px; height: 32px; border-radius: 8px; }
+.brand-logo { position: relative; width: 36px; height: 36px; flex: none; overflow: hidden; border: 1px solid white; border-radius: 50%; background: white; }
+.brand-logo img { position: absolute; width: 162%; max-width: none; height: auto; left: -31%; top: -15%; }
+.header-brand .brand-logo { width: 32px; height: 32px; }
 .brand-title { font-weight: 700; font-size: 1.05rem; letter-spacing: -0.02em; }
 .primary-nav { display: flex; align-items: center; gap: 4px; }
 .nav-btn { position: relative; display: inline-flex; align-items: center; gap: 7px; padding: 8px 11px; border: 0; border-radius: 6px; background: transparent; color: var(--text-secondary); font-size: .88rem; font-weight: 500; }

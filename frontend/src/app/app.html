@@ -7,7 +7,7 @@
 >
   <div class="login-modal-card">
     <div class="login-modal-header">
-      <div class="brand-logo" aria-hidden="true">♪</div>
+      <div class="brand-logo" aria-hidden="true"><img src="gitmusic-logo.png" alt="" /></div>
       <h2 id="loginModalTitle">Sign in to GitMusic</h2>
       <p class="muted small">Sign in to collaborate, or browse public music and projects as a guest.</p>
       <p *ngIf="authPromptMessage" class="muted small" role="status">{{ authPromptMessage }}</p>
@@ -60,7 +60,7 @@
       <svg viewBox="0 0 24 24" aria-hidden="true"><path [attr.d]="navigationOpen ? 'M6 6l12 12M18 6L6 18' : 'M3 6h18M3 12h18M3 18h18'" /></svg>
     </button>
     <button type="button" class="header-brand" aria-label="GitMusic home" (click)="setTab('explore')">
-      <span class="brand-logo" aria-hidden="true">♪</span><span class="brand-title">GitMusic</span>
+      <span class="brand-logo" aria-hidden="true"><img src="gitmusic-logo.png" alt="" /></span><span class="brand-title">GitMusic</span>
     </button>
     <nav id="primary-navigation" class="primary-nav" [class.navigation-open]="navigationOpen" aria-label="Primary sections">
       <button type="button" class="nav-btn" [class.active]="activeTab === 'explore' || activeTab === 'public-repository'" [attr.aria-current]="activeTab === 'explore' || activeTab === 'public-repository' ? 'page' : null" (click)="setTab('explore')">
@@ -512,6 +512,11 @@
                     <td class="mono">v{{ file.version }}</td>
                     <td class="mono">{{ file.sizeLabel }}</td>
                     <td>
+                      <button *ngIf="canPreviewFile(file)" type="button" class="secondary-btn btn-sm"
+                        [attr.aria-label]="(previewFileId() === file.id ? 'Stop preview of ' : 'Play ' ) + file.name"
+                        (click)="toggleFilePreview(file)">
+                        {{ previewFileId() === file.id ? (previewLoading() ? 'Loading…' : 'Stop') : 'Play' }}
+                      </button>
                       <button
                         type="button"
                         class="ghost-btn btn-sm"

@@ -518,14 +518,16 @@ export class GitMusicStore {
   addComment(id: string, text: string) {
     return this.mutate(`/tracks/${id}/comments`, { text });
   }
+
+  readRepositoryFile(repositoryId: string, fileId: string): Promise<Blob> {
+    const query = new URLSearchParams({ fileId, workingTree: 'true' });
+    return this.api.request<Blob>(`/repositories/${repositoryId}/pull?${query}`, 'GET', undefined, true);
+  }
+
   async download(id: string, commitId?: string, file?: ProjectFileEntry): Promise<FeedbackBanner> {
     const query = new URLSearchParams({ format: 'zip' });
     if (commitId) query.set('commitId', commitId);
-    if (file) {
-      query.set('fileId', file.id);
-      query.set('workingTree', 'true');
-    }
-    const blob = await this.api.request<Blob>(
+    const blob = file ? await this.readRepositoryFile(id, file.id) : await this.api.request<Blob>(
       `/repositories/${id}/pull?${query}`,
       'GET',
       undefined,
