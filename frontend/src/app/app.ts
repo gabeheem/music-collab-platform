@@ -370,13 +370,6 @@ export class App implements OnInit, OnDestroy {
     return this.repositories.filter(repo => repo.collaborators.some(member => member.id === this.user.id));
   }
 
-  get publicRepositories(): MusicRepository[] {
-    const query = this.searchQuery.trim().toLowerCase();
-    return this.repositories.filter(repo => repo.visibility === 'public'
-      && [repo.name, repo.description, repo.owner, repo.musicalKey]
-        .some(value => value.toLowerCase().includes(query)));
-  }
-
   get showRepositoryWorkspace(): boolean {
     return !this.creatingRepository && (this.activeTab === 'public-repository'
       ? !!this.selectedRepo.id && this.selectedRepo.visibility === 'public'
@@ -396,18 +389,35 @@ export class App implements OnInit, OnDestroy {
     return ['All', ...Array.from(set)];
   }
 
-  get filteredTracks(): PublishedTrack[] {
-    const q = this.searchQuery.trim().toLowerCase();
-    return this.publishedTracks.filter((track) => {
-      const matchesGenre = this.selectedGenre === 'All' || track.genre === this.selectedGenre;
-      const matchesQuery =
-        !q ||
-        track.title.toLowerCase().includes(q) ||
-        track.artist.toLowerCase().includes(q) ||
-        track.repoName.toLowerCase().includes(q) ||
-        track.musicalKey.toLowerCase().includes(q);
-      return matchesGenre && matchesQuery;
+  get exploreCards(): { id: string; repository: MusicRepository | null; tracks: PublishedTrack[] }[] {
+    const query = this.searchQuery.trim().toLowerCase();
+    const matches = (...values: string[]) => values.some(value => value.toLowerCase().includes(query));
+    const matchesTrack = (track: PublishedTrack) =>
+      matches(track.title, track.artist, track.repoName, track.musicalKey);
+    const allGenres = this.selectedGenre === 'All';
+    const publicRepos = this.repositories.filter(repo => repo.visibility === 'public');
+    const publicIds = new Set(publicRepos.map(repo => repo.id));
+    const tracksByRepo = new Map<string, PublishedTrack[]>();
+    for (const track of this.publishedTracks) {
+      if (!allGenres && track.genre !== this.selectedGenre) continue;
+      const tracks = tracksByRepo.get(track.repositoryId) ?? [];
+      tracks.push(track);
+      tracksByRepo.set(track.repositoryId, tracks);
+    }
+    const cards = publicRepos.flatMap(repository => {
+      const repositoryMatches = matches(repository.name, repository.description, repository.owner, repository.musicalKey);
+      const tracks = (tracksByRepo.get(repository.id) ?? []).filter(track => repositoryMatches || matchesTrack(track));
+      return tracks.length || (allGenres && repositoryMatches)
+        ? [{ id: 'repo:' + repository.id, repository, tracks }]
+        : [];
     });
+    // A published track can be public even when its source repository is private.
+    return [
+      ...cards,
+      ...[...tracksByRepo.values()].flatMap(tracks => tracks
+        .filter(track => !publicIds.has(track.repositoryId) && matchesTrack(track))
+        .map(track => ({ id: 'track:' + track.id, repository: null, tracks: [track] }))),
+    ];
   }
 
   get stagedFileCount(): number {

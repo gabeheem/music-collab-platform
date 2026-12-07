@@ -139,24 +139,20 @@
       </div>
     </section>
 
-    <section class="card" aria-labelledby="public-repositories-title">
-      <h2 id="public-repositories-title">Public Repositories</h2>
-      <p *ngIf="!publicRepositories.length" class="muted">No public repositories match your search.</p>
-      <div class="repo-list">
-        <button *ngFor="let repo of publicRepositories" type="button" class="repo-item"
-          (click)="onSelectRepository(repo.id, true)">
-          <div class="repo-item-top">
-            <strong>{{ repo.name }}</strong>
-            <span class="muted small">{{ repo.owner }}</span>
+    <section class="track-grid explore-feed" aria-label="Explore feed">
+      @for (card of exploreCards; track card.id) {
+      <article class="card track-card">
+        <div *ngIf="card.repository as repo" class="track-header">
+          <div>
+            <h2 class="track-title">{{ repo.name }}</h2>
+            <div class="muted small">By <strong>&#64;{{ repo.owner }}</strong></div>
+            <p *ngIf="repo.description" class="track-desc">{{ repo.description }}</p>
           </div>
-          <div *ngIf="repo.description" class="muted small">{{ repo.description }}</div>
-        </button>
-      </div>
-    </section>
-
-    <p *ngIf="!filteredTracks.length" class="card muted">{{ publishedTracks.length ? 'No tracks match these filters.' : 'No published tracks yet. Publish a saved version containing audio to get started.' }}</p>
-    <section class="track-grid">
-      <article *ngFor="let track of filteredTracks" class="card track-card">
+          <button type="button" class="secondary-btn" [attr.aria-label]="'Open repository ' + repo.name"
+            (click)="onSelectRepository(repo.id, true)">View Repository</button>
+        </div>
+        @for (track of card.tracks; track track.id) {
+        <div class="track-card explore-audio">
         <div class="track-header">
           <div>
             <div class="badge-row">
@@ -165,8 +161,8 @@
               <span class="badge">{{ track.musicalKey }}</span>
               <span class="badge mono">commit {{ track.sourceCommitHash }}</span>
             </div>
-            <h2 class="track-title">{{ track.title }}</h2>
-            <div class="muted small">
+            <h3 class="track-title">{{ track.title }}</h3>
+            <div *ngIf="!card.repository" class="muted small">
               By <strong>&#64;{{ track.artist }}</strong> in <code>{{ track.repoName }}</code> ·
               Published {{ track.publishedAt }}
             </div>
@@ -181,7 +177,7 @@
           </button>
         </div>
 
-        <p class="track-desc">{{ track.description }}</p>
+        <p *ngIf="track.description && track.description !== card.repository?.description" class="track-desc">{{ track.description }}</p>
 
         <div class="player-bar">
           <div class="player-meta">
@@ -232,7 +228,14 @@
             </button>
           </div>
         </div>
+        </div>
+        } @empty {
+          <p class="muted small">No published audio yet.</p>
+        }
       </article>
+      } @empty {
+        <p class="card muted">No public projects or tracks match these filters.</p>
+      }
     </section>
 
 

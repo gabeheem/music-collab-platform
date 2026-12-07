@@ -106,6 +106,7 @@ export interface PublishedTrack {
   bpm: number;
   musicalKey: string;
   repoName: string;
+  repositoryId: string;
   sourceCommitHash: string;
   audioFileName: string;
   audioUrl: string;

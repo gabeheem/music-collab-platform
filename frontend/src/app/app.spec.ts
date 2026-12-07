@@ -7,7 +7,7 @@ describe('Guest browsing and primary navigation', () => {
   let fixture: ComponentFixture<App>;
   const user = {id:'user-1',username:'Producer',email:'producer@example.com',profileDescription:'',dateJoined:'2026-12-01'};
   const repository = {id:'repo-public',name:'Public session',visibility:'public',ownerId:user.id,description:'Public project',creationDate:'2026-12-01',activeBranch:'main',revision:0,stagedFiles:[],plugins:[],collaborators:[{userId:user.id,username:user.username,role:'owner',dateAdded:'2026-12-01'}],branches:[{name:'main',latestCommitId:'commit-1',creatorId:user.id,creationDate:'2026-12-01'}],commits:[{id:'commit-1',branch:'main',message:'Initial',authorName:user.username,date:'2026-12-01',previousCommitId:null,secondParentCommitId:null,projectState:[],pluginState:[]}]};
-  const track = {id:'track-public',title:'Public mix',artistName:user.username,repositoryName:repository.name,sourceCommitId:'commit-1',audioUrl:'/api/tracks/track-public/stream',genre:'Electronic',bpm:120,description:'',publicationDate:'2026-12-01',likes:[],comments:[]};
+  const track = {id:'track-public',title:'Public mix',artistName:user.username,repositoryId:repository.id,repositoryName:repository.name,sourceCommitId:'commit-1',audioUrl:'/api/tracks/track-public/stream',genre:'Electronic',bpm:120,description:'',publicationDate:'2026-12-01',likes:[],comments:[]};
   const outsideRepo = {...repository, id: 'repo-outside', name: 'Another producer’s session', ownerId: 'another-user',
     collaborators: [{userId:'another-user', username:'Another producer', role:'owner', dateAdded:'2026-12-01'}]};
   const privateRepo = {...repository, id: 'repo-private', name: 'Private session', visibility: 'private'};
@@ -120,10 +120,10 @@ describe('Guest browsing and primary navigation', () => {
     await vi.waitFor(() => expect(app.user.authenticated).toBe(true));
     await fixture.whenStable();
     fixture.detectChanges();
-    const publicProjects: HTMLElement = fixture.nativeElement.querySelector('[aria-labelledby="public-repositories-title"]');
+    const publicProjects: HTMLElement = fixture.nativeElement.querySelector('[aria-label="Explore feed"]');
     expect(publicProjects.textContent).toContain(outsideRepo.name);
     expect(publicProjects.textContent).not.toContain(privateRepo.name);
-    publicProjects.querySelectorAll('button')[1].click();
+    publicProjects.querySelector<HTMLButtonElement>('[aria-label="Open repository ' + outsideRepo.name + '"]')!.click();
     await vi.waitFor(() => expect(app.activeTab).toBe('public-repository'));
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('.repo-main h1').textContent).toContain(outsideRepo.name);
@@ -161,10 +161,16 @@ describe('Guest browsing and primary navigation', () => {
   it('shows all public projects in Explore and an empty workspace for guests', async () => {
     button('Continue as guest').click();
     fixture.detectChanges();
-    const projects = fixture.nativeElement.querySelector('[aria-labelledby="public-repositories-title"]');
+    const projects = fixture.nativeElement.querySelector('[aria-label="Explore feed"]');
     expect(projects.textContent).toContain(repository.name);
     expect(projects.textContent).toContain(outsideRepo.name);
     expect(projects.textContent).not.toContain(privateRepo.name);
+    const cards = [...projects.querySelectorAll('article')] as HTMLElement[];
+    expect(cards).toHaveLength(2);
+    expect(cards[0].textContent).toContain('Public mix');
+    expect(cards[0].querySelector('.play-btn')).not.toBeNull();
+    expect(cards[1].textContent).toContain('No published audio yet.');
+    expect(cards[1].querySelector('.play-btn')).toBeNull();
     expect(button('Open Repository Studio')).toBeUndefined();
 
     button('Repositories').click();
@@ -175,6 +181,6 @@ describe('Guest browsing and primary navigation', () => {
 
     button('Browse public repositories').click();
     fixture.detectChanges();
-    expect(fixture.nativeElement.querySelector('[aria-labelledby="public-repositories-title"]')).not.toBeNull();
+    expect(fixture.nativeElement.querySelector('[aria-label="Explore feed"]')).not.toBeNull();
   });
 });
